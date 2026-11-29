@@ -101,9 +101,14 @@ class StfTracker(StfEntity, TrackerEntity):
         A failed update (a DNS error, for instance) would make the tracker
         ``unavailable``; when it recovers, the unchanged position would be
         written again with a new timestamp and show up in the history as a
-        new point. ``max_location_age`` covers failures that last.
+        new point. Failed updates still refresh the state, so
+        ``max_location_age`` applies while they last. Once Samsung refuses
+        the session for good, the position is no longer reported.
         """
-        return self.coordinator.is_served(self._device_id)
+        return (
+            self.coordinator.is_served(self._device_id)
+            and not self.coordinator.reauth_required
+        )
 
     @property
     def _position(self) -> StfLocation | None:

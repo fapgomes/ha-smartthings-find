@@ -82,9 +82,8 @@ from .const import (
 )
 from .models import (
     DeviceState,
+    backoff_step,
     device_from_store,
-    has_moved,
-    next_active_interval,
     state_from_store,
     state_to_store,
 )
@@ -161,6 +160,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         )
         # Current automatic interval of each device (backoff, in memory only).
         self._active_intervals: dict[str, timedelta] = {}
+        self._backoff_anchors: dict[str, StfLocation | None] = {}
+        # Set while Samsung refuses the session, until a refresh succeeds.
+        self.reauth_required = False
         max_age = _int_option(entry, CONF_MAX_LOCATION_AGE, DEFAULT_MAX_LOCATION_AGE, 0)
         self.max_location_age = timedelta(minutes=max_age) if max_age else None
         self._store = SessionStore(hass, entry.entry_id)
@@ -420,29 +422,44 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         interval = self._active_intervals.get(device_id, self._active_interval)
         return now - last >= interval - _ACTIVE_INTERVAL_TOLERANCE
 
-    def _update_backoff(
-        self,
-        device_id: str,
-        before: StfLocation | None,
-        after: StfLocation | None,
-    ) -> None:
-        """Lengthen the automatic interval while the device stays put."""
-        moved = has_moved(before, after, self._movement_threshold)
-        interval = next_active_interval(
+    def _update_backoff(self, device_id: str, after: StfLocation | None) -> None:
+        """Lengthen the automatic interval while the device stays put.
+
+        ``after`` is the newest position after the request, or None when
+        nothing was sent.
+        """
+        anchor, interval = backoff_step(
+            self._backoff_anchors.get(device_id),
+            after,
             self._active_intervals.get(device_id, self._active_interval),
             self._active_interval,
             self._active_interval_max,
-            moved,
+            self._movement_threshold,
         )
+        self._backoff_anchors[device_id] = anchor
         self._active_intervals[device_id] = interval
         _LOGGER.debug(
-            "%s: moved=%s, next automatic request in %s",
+            "%s: next automatic request in %s",
             self._states[device_id].device.name if device_id in self._states else device_id,
-            moved,
             interval,
         )
 
     async def _async_update_data(self) -> dict[str, DeviceState]:
+        try:
+            data = await self._async_poll()
+        except ConfigEntryAuthFailed:
+            self.reauth_required = True
+            self.async_update_listeners()
+            raise
+        except UpdateFailed:
+            # Home Assistant only tells the entities about the first failure
+            # in a row; trackers still need to re-check max_location_age.
+            self.async_update_listeners()
+            raise
+        self.reauth_required = False
+        return data
+
+    async def _async_poll(self) -> dict[str, DeviceState]:
         try:
             devices = await self._request(lambda client: client.get_devices())
         except StfAuthError as err:
@@ -668,7 +685,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             except HomeAssistantError as err:
                 _LOGGER.debug("Active location request failed: %s", err)
                 # Not sent: no new position, so count it as staying put.
-                self._update_backoff(device_id, None, None)
+                self._update_backoff(device_id, None)
 
         self.config_entry.async_create_background_task(
             self.hass, _run(), f"{DOMAIN} active location {device_id}"
@@ -718,8 +735,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         For automatic requests the outcome also sets the next interval.
         """
         device = state.device
-        before = state.location
-        previous = before.reported_at if before else None
+        previous = state.location.reported_at if state.location else None
         pending = list(operations)
 
         for delay in LOCATION_RESULT_POLL_DELAYS:
@@ -761,14 +777,14 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             if not pending:
                 state.request = REQUEST_OK
                 if automatic:
-                    self._update_backoff(device.device_id, before, state.location)
+                    self._update_backoff(device.device_id, state.location)
                 self.async_set_updated_data(dict(self._states))
                 return
             self.async_update_listeners()
 
         state.request = REQUEST_TIMEOUT
         if automatic:
-            self._update_backoff(device.device_id, before, state.location)
+            self._update_backoff(device.device_id, state.location)
         self.async_update_listeners()
         await self.async_request_refresh()
 

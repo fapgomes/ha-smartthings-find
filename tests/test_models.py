@@ -97,3 +97,29 @@ def test_next_interval_disabled_when_max_not_above_fast() -> None:
     fast = timedelta(seconds=300)
     assert models.next_active_interval(fast, fast, None, False) == fast
     assert models.next_active_interval(fast, fast, timedelta(seconds=120), False) == fast
+
+
+def test_backoff_step_keeps_anchor_while_put_so_drift_adds_up() -> None:
+    fast, slow = timedelta(seconds=120), timedelta(seconds=1200)
+    anchor = loc(41.0, -8.0, 10, T1)
+    t3 = T2 + timedelta(minutes=10)
+    # About 100 m: not movement, the anchor stays.
+    anchor, interval = models.backoff_step(
+        anchor, loc(41.0009, -8.0, 10, T2), fast, fast, slow, 150
+    )
+    assert anchor.reported_at == T1 and interval == timedelta(seconds=240)
+    # About 200 m from the anchor, though only 100 m from the last position.
+    anchor, interval = models.backoff_step(
+        anchor, loc(41.0018, -8.0, 10, t3), interval, fast, slow, 150
+    )
+    assert anchor.reported_at == t3 and interval == fast
+
+
+def test_backoff_step_without_anchor_starts_fast() -> None:
+    fast, slow = timedelta(seconds=120), timedelta(seconds=1200)
+    after = loc(41.0, -8.0, 10, T1)
+    assert models.backoff_step(None, after, slow, fast, slow, 150) == (after, fast)
+    assert models.backoff_step(None, None, fast, fast, slow, 150) == (
+        None,
+        timedelta(seconds=240),
+    )

@@ -159,3 +159,21 @@ def next_active_interval(
     if slow is None or slow <= fast or moved:
         return fast
     return min(current * 2, slow)
+
+
+def backoff_step(
+    anchor: StfLocation | None,
+    after: StfLocation | None,
+    current: timedelta,
+    fast: timedelta,
+    slow: timedelta | None,
+    threshold_m: float,
+) -> tuple[StfLocation | None, timedelta]:
+    """One backoff decision: the new anchor and the next interval.
+
+    The anchor is the position where the device was last seen to arrive. It
+    only moves when the device moves, so slow drift and positions picked up
+    by the regular polling between requests still add up to movement.
+    """
+    moved = has_moved(anchor, after, threshold_m)
+    return (after if moved else anchor), next_active_interval(current, fast, slow, moved)
