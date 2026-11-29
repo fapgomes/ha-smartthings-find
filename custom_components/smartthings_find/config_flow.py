@@ -42,22 +42,28 @@ from .const import (
     AUTH_METHOD_COOKIE,
     CONF_ACCOUNT,
     CONF_ACTIVE_INTERVAL,
+    CONF_ACTIVE_INTERVAL_MAX,
     CONF_ACTIVE_MODE_OTHERS,
     CONF_ACTIVE_MODE_SMARTTAGS,
     CONF_AUTH_METHOD,
     CONF_COOKIE,
     CONF_KEEPALIVE_INTERVAL,
     CONF_MAX_LOCATION_AGE,
+    CONF_MOVEMENT_THRESHOLD,
     CONF_UPDATE_INTERVAL,
     DEFAULT_ACTIVE_INTERVAL,
+    DEFAULT_ACTIVE_INTERVAL_MAX,
     DEFAULT_ACTIVE_MODE_OTHERS,
     DEFAULT_ACTIVE_MODE_SMARTTAGS,
     DEFAULT_KEEPALIVE_INTERVAL,
     DEFAULT_MAX_LOCATION_AGE,
+    DEFAULT_MOVEMENT_THRESHOLD,
     DEFAULT_UPDATE_INTERVAL,
     DOMAIN,
+    MAX_MOVEMENT_THRESHOLD,
     MIN_ACTIVE_INTERVAL,
     MIN_KEEPALIVE_INTERVAL,
+    MIN_MOVEMENT_THRESHOLD,
     MIN_UPDATE_INTERVAL,
 )
 
@@ -150,6 +156,17 @@ def _settings_schema(options: Mapping[str, Any]) -> dict[Any, Any]:
             default=options.get(CONF_ACTIVE_INTERVAL, DEFAULT_ACTIVE_INTERVAL),
         ): vol.All(vol.Coerce(int), vol.Range(min=MIN_ACTIVE_INTERVAL, max=86400)),
         vol.Required(
+            CONF_ACTIVE_INTERVAL_MAX,
+            default=options.get(CONF_ACTIVE_INTERVAL_MAX, DEFAULT_ACTIVE_INTERVAL_MAX),
+        ): vol.All(vol.Coerce(int), vol.Range(min=0, max=86400)),
+        vol.Required(
+            CONF_MOVEMENT_THRESHOLD,
+            default=options.get(CONF_MOVEMENT_THRESHOLD, DEFAULT_MOVEMENT_THRESHOLD),
+        ): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=MIN_MOVEMENT_THRESHOLD, max=MAX_MOVEMENT_THRESHOLD),
+        ),
+        vol.Required(
             CONF_MAX_LOCATION_AGE,
             default=options.get(CONF_MAX_LOCATION_AGE, DEFAULT_MAX_LOCATION_AGE),
         ): vol.All(vol.Coerce(int), vol.Range(min=0, max=10080)),
@@ -163,8 +180,22 @@ def _options_from_input(user_input: Mapping[str, Any]) -> dict[str, Any]:
         CONF_ACTIVE_MODE_SMARTTAGS: user_input[_FIELD_MODE_SMARTTAGS] == _MODE_ACTIVE,
         CONF_ACTIVE_MODE_OTHERS: user_input[_FIELD_MODE_OTHERS] == _MODE_ACTIVE,
         CONF_ACTIVE_INTERVAL: int(user_input[CONF_ACTIVE_INTERVAL]),
+        CONF_ACTIVE_INTERVAL_MAX: int(
+            user_input.get(CONF_ACTIVE_INTERVAL_MAX, DEFAULT_ACTIVE_INTERVAL_MAX)
+        ),
+        CONF_MOVEMENT_THRESHOLD: int(
+            user_input.get(CONF_MOVEMENT_THRESHOLD, DEFAULT_MOVEMENT_THRESHOLD)
+        ),
         CONF_MAX_LOCATION_AGE: int(user_input[CONF_MAX_LOCATION_AGE]),
     }
+
+
+def _settings_errors(user_input: Mapping[str, Any]) -> dict[str, str]:
+    """Checks across settings fields that the schema cannot express."""
+    maximum = int(user_input.get(CONF_ACTIVE_INTERVAL_MAX, DEFAULT_ACTIVE_INTERVAL_MAX))
+    if 0 < maximum < int(user_input[CONF_ACTIVE_INTERVAL]):
+        return {CONF_ACTIVE_INTERVAL_MAX: "max_below_interval"}
+    return {}
 
 
 def _cookie_data(cookie_line: str) -> dict[str, Any]:
@@ -351,8 +382,9 @@ class StfOptionsFlow(OptionsFlow):
         )
         errors: dict[str, str] = {}
         if user_input is not None:
+            errors = _settings_errors(user_input)
             cookie_line = str(user_input.get(CONF_COOKIE) or "").strip()
-            if cookie_line and cookie_line != entry.data.get(CONF_COOKIE):
+            if not errors and cookie_line and cookie_line != entry.data.get(CONF_COOKIE):
                 errors = await _cookie_errors(cookie_line)
                 if not errors:
                     # Data and options in one update, so the entry reloads once.

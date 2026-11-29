@@ -21,6 +21,8 @@ CONF_ACTIVE_MODE_SMARTTAGS: Final = "active_mode_smarttags"
 CONF_ACTIVE_MODE_OTHERS: Final = "active_mode_others"
 CONF_ACTIVE_INTERVAL: Final = "active_interval"
 CONF_MAX_LOCATION_AGE: Final = "max_location_age"
+CONF_ACTIVE_INTERVAL_MAX: Final = "active_interval_max"
+CONF_MOVEMENT_THRESHOLD: Final = "movement_threshold"
 
 DEFAULT_UPDATE_INTERVAL: Final = 120
 DEFAULT_KEEPALIVE_INTERVAL: Final = 180
@@ -30,10 +32,17 @@ DEFAULT_ACTIVE_MODE_OTHERS: Final = False
 DEFAULT_ACTIVE_INTERVAL: Final = 300
 # Minutes after which the tracker stops reporting a position; 0 keeps it.
 DEFAULT_MAX_LOCATION_AGE: Final = 0
+# While a device stays put the automatic interval doubles up to this many
+# seconds; 0 keeps it fixed at ``active_interval``.
+DEFAULT_ACTIVE_INTERVAL_MAX: Final = 0
+# Metres a new position must be from the previous one to count as movement.
+DEFAULT_MOVEMENT_THRESHOLD: Final = 150
 
 MIN_UPDATE_INTERVAL: Final = 30
 MIN_KEEPALIVE_INTERVAL: Final = 60
 MIN_ACTIVE_INTERVAL: Final = 60
+MIN_MOVEMENT_THRESHOLD: Final = 50
+MAX_MOVEMENT_THRESHOLD: Final = 5000
 
 # Consecutive rejected update cycles before asking for a new cookie. A single
 # ``Logout`` body is occasionally transient.

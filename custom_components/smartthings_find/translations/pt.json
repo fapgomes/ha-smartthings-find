@@ -19,11 +19,15 @@
           "mode_smarttags": "Modo por omissão das SmartTags",
           "mode_others": "Modo por omissão dos telemóveis, relógios e auriculares",
           "active_interval": "Intervalo de atualização automática (segundos)",
+          "active_interval_max": "Intervalo máximo de atualização automática (segundos, 0 = fixo)",
+          "movement_threshold": "Distância de movimento (metros)",
           "max_location_age": "Idade máxima da posição (minutos, 0 = sem limite)"
         },
         "data_description": {
           "redirect_uri": "O endereço `ms-app://…` copiado do separador Rede.",
           "active_interval": "Tempo mínimo entre pedidos automáticos de localização ao mesmo dispositivo. Os pedidos só são enviados nas atualizações, por isso o intervalo real é arredondado para a atualização seguinte.",
+          "active_interval_max": "Enquanto o dispositivo está parado, o tempo entre pedidos automáticos duplica até este valor e volta ao intervalo de atualização automática assim que o dispositivo se mexe. 0 mantém o intervalo fixo.",
+          "movement_threshold": "Uma posição nova mais longe do que isto (ou do que a sua precisão) da anterior conta como movimento.",
           "max_location_age": "Depois deste tempo, o tracker deixa de reportar a posição antiga (estado desconhecido) e o `person` passa a usar os outros trackers.",
           "mode_smarttags": "Passivo: lê a última posição que a Samsung tem (sem gasto extra de bateria). Ativo: pede a posição ao dispositivo automaticamente, no máximo uma vez por intervalo de atualização automática (mais recente, gasta bateria do dispositivo). Altere-o por dispositivo no interruptor *Atualização automática da localização*.",
           "mode_others": "Passivo: lê a última posição que a Samsung tem (sem gasto extra de bateria). Ativo: pede a posição ao dispositivo automaticamente, no máximo uma vez por intervalo de atualização automática (mais recente, gasta bateria do dispositivo). Altere-o por dispositivo no interruptor *Atualização automática da localização*."
@@ -39,11 +43,15 @@
           "mode_smarttags": "Modo por omissão das SmartTags",
           "mode_others": "Modo por omissão dos telemóveis, relógios e auriculares",
           "active_interval": "Intervalo de atualização automática (segundos)",
+          "active_interval_max": "Intervalo máximo de atualização automática (segundos, 0 = fixo)",
+          "movement_threshold": "Distância de movimento (metros)",
           "max_location_age": "Idade máxima da posição (minutos, 0 = sem limite)"
         },
         "data_description": {
           "cookie": "O cabeçalho `Cookie` completo do pedido `chkLogin.do`.",
           "active_interval": "Tempo mínimo entre pedidos automáticos de localização ao mesmo dispositivo. Os pedidos só são enviados nas atualizações, por isso o intervalo real é arredondado para a atualização seguinte.",
+          "active_interval_max": "Enquanto o dispositivo está parado, o tempo entre pedidos automáticos duplica até este valor e volta ao intervalo de atualização automática assim que o dispositivo se mexe. 0 mantém o intervalo fixo.",
+          "movement_threshold": "Uma posição nova mais longe do que isto (ou do que a sua precisão) da anterior conta como movimento.",
           "max_location_age": "Depois deste tempo, o tracker deixa de reportar a posição antiga (estado desconhecido) e o `person` passa a usar os outros trackers.",
           "mode_smarttags": "Passivo: lê a última posição que a Samsung tem (sem gasto extra de bateria). Ativo: pede a posição ao dispositivo automaticamente, no máximo uma vez por intervalo de atualização automática (mais recente, gasta bateria do dispositivo). Altere-o por dispositivo no interruptor *Atualização automática da localização*.",
           "mode_others": "Passivo: lê a última posição que a Samsung tem (sem gasto extra de bateria). Ativo: pede a posição ao dispositivo automaticamente, no máximo uma vez por intervalo de atualização automática (mais recente, gasta bateria do dispositivo). Altere-o por dispositivo no interruptor *Atualização automática da localização*."
@@ -94,10 +102,14 @@
           "mode_smarttags": "Modo por omissão das SmartTags",
           "mode_others": "Modo por omissão dos telemóveis, relógios e auriculares",
           "active_interval": "Intervalo de atualização automática (segundos)",
+          "active_interval_max": "Intervalo máximo de atualização automática (segundos, 0 = fixo)",
+          "movement_threshold": "Distância de movimento (metros)",
           "max_location_age": "Idade máxima da posição (minutos, 0 = sem limite)"
         },
         "data_description": {
           "active_interval": "Tempo mínimo entre pedidos automáticos de localização ao mesmo dispositivo. Os pedidos só são enviados nas atualizações, por isso o intervalo real é arredondado para a atualização seguinte.",
+          "active_interval_max": "Enquanto o dispositivo está parado, o tempo entre pedidos automáticos duplica até este valor e volta ao intervalo de atualização automática assim que o dispositivo se mexe. 0 mantém o intervalo fixo.",
+          "movement_threshold": "Uma posição nova mais longe do que isto (ou do que a sua precisão) da anterior conta como movimento.",
           "max_location_age": "Depois deste tempo, o tracker deixa de reportar a posição antiga (estado desconhecido) e o `person` passa a usar os outros trackers."
         }
       }
@@ -106,7 +118,8 @@
       "invalid_auth": "O SmartThings Find recusou este cookie. Copie-o outra vez do pedido `chkLogin.do`.",
       "cannot_connect": "Não foi possível contactar o SmartThings Find. Tente mais tarde.",
       "no_devices": "O cookie funciona, mas a conta não tem dispositivos.",
-      "unknown": "Resposta inesperada do SmartThings Find."
+      "unknown": "Resposta inesperada do SmartThings Find.",
+      "max_below_interval": "O intervalo máximo tem de ser 0 ou pelo menos igual ao intervalo de atualização automática."
     }
   },
   "selector": {

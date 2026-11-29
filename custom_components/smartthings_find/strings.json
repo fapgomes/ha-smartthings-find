@@ -19,11 +19,15 @@
           "mode_smarttags": "Default SmartTag mode",
           "mode_others": "Default mode for phones, watches and earbuds",
           "active_interval": "Automatic update interval (seconds)",
+          "active_interval_max": "Maximum automatic update interval (seconds, 0 = fixed)",
+          "movement_threshold": "Movement distance (metres)",
           "max_location_age": "Maximum position age (minutes, 0 = no limit)"
         },
         "data_description": {
           "redirect_uri": "The `ms-app://…` address copied from the Network tab.",
           "active_interval": "Minimum time between automatic location requests to the same device. Requests are only sent on updates, so the real interval is rounded up to the next update.",
+          "active_interval_max": "While a device stays put, the time between automatic requests doubles up to this value; it returns to the automatic update interval as soon as the device moves. 0 keeps the interval fixed.",
+          "movement_threshold": "A new position farther than this (or than its accuracy) from the previous one counts as movement.",
           "max_location_age": "After this, the tracker stops reporting the old position (state unknown), so `person` falls back to its other trackers.",
           "mode_smarttags": "Passive: read the last position Samsung has (no extra battery use). Active: ask the device for its position automatically, at most once per automatic update interval (fresher, uses the device's battery). Change it per device with its *Automatic location update* switch.",
           "mode_others": "Passive: read the last position Samsung has (no extra battery use). Active: ask the device for its position automatically, at most once per automatic update interval (fresher, uses the device's battery). Change it per device with its *Automatic location update* switch."
@@ -39,11 +43,15 @@
           "mode_smarttags": "Default SmartTag mode",
           "mode_others": "Default mode for phones, watches and earbuds",
           "active_interval": "Automatic update interval (seconds)",
+          "active_interval_max": "Maximum automatic update interval (seconds, 0 = fixed)",
+          "movement_threshold": "Movement distance (metres)",
           "max_location_age": "Maximum position age (minutes, 0 = no limit)"
         },
         "data_description": {
           "cookie": "The complete `Cookie` header of the `chkLogin.do` request.",
           "active_interval": "Minimum time between automatic location requests to the same device. Requests are only sent on updates, so the real interval is rounded up to the next update.",
+          "active_interval_max": "While a device stays put, the time between automatic requests doubles up to this value; it returns to the automatic update interval as soon as the device moves. 0 keeps the interval fixed.",
+          "movement_threshold": "A new position farther than this (or than its accuracy) from the previous one counts as movement.",
           "max_location_age": "After this, the tracker stops reporting the old position (state unknown), so `person` falls back to its other trackers.",
           "mode_smarttags": "Passive: read the last position Samsung has (no extra battery use). Active: ask the device for its position automatically, at most once per automatic update interval (fresher, uses the device's battery). Change it per device with its *Automatic location update* switch.",
           "mode_others": "Passive: read the last position Samsung has (no extra battery use). Active: ask the device for its position automatically, at most once per automatic update interval (fresher, uses the device's battery). Change it per device with its *Automatic location update* switch."
@@ -94,10 +102,14 @@
           "mode_smarttags": "Default SmartTag mode",
           "mode_others": "Default mode for phones, watches and earbuds",
           "active_interval": "Automatic update interval (seconds)",
+          "active_interval_max": "Maximum automatic update interval (seconds, 0 = fixed)",
+          "movement_threshold": "Movement distance (metres)",
           "max_location_age": "Maximum position age (minutes, 0 = no limit)"
         },
         "data_description": {
           "active_interval": "Minimum time between automatic location requests to the same device. Requests are only sent on updates, so the real interval is rounded up to the next update.",
+          "active_interval_max": "While a device stays put, the time between automatic requests doubles up to this value; it returns to the automatic update interval as soon as the device moves. 0 keeps the interval fixed.",
+          "movement_threshold": "A new position farther than this (or than its accuracy) from the previous one counts as movement.",
           "max_location_age": "After this, the tracker stops reporting the old position (state unknown), so `person` falls back to its other trackers."
         }
       }
@@ -106,7 +118,8 @@
       "invalid_auth": "SmartThings Find rejected this cookie. Copy it again from the `chkLogin.do` request.",
       "cannot_connect": "Could not reach SmartThings Find. Try again later.",
       "no_devices": "The cookie works, but the account has no devices.",
-      "unknown": "Unexpected response from SmartThings Find."
+      "unknown": "Unexpected response from SmartThings Find.",
+      "max_below_interval": "The maximum interval must be 0 or at least the automatic update interval."
     }
   },
   "selector": {

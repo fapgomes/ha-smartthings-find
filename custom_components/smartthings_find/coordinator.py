@@ -32,6 +32,7 @@ from .api import (
     StfDeviceNotFoundError,
     StfDeviceReport,
     StfError,
+    StfLocation,
     create_session,
     format_cookie_header,
     location_request_operations,
@@ -45,6 +46,7 @@ from .const import (
     AUTH_METHOD_ACCOUNT,
     AUTH_METHOD_COOKIE,
     CONF_ACTIVE_INTERVAL,
+    CONF_ACTIVE_INTERVAL_MAX,
     CONF_ACTIVE_MODE_OTHERS,
     CONF_ACTIVE_MODE_SMARTTAGS,
     CONF_ACCOUNT,
@@ -52,18 +54,22 @@ from .const import (
     CONF_COOKIE,
     CONF_KEEPALIVE_INTERVAL,
     CONF_MAX_LOCATION_AGE,
+    CONF_MOVEMENT_THRESHOLD,
     CONF_UPDATE_INTERVAL,
     DEFAULT_ACTIVE_INTERVAL,
+    DEFAULT_ACTIVE_INTERVAL_MAX,
     DEFAULT_ACTIVE_MODE_OTHERS,
     DEFAULT_ACTIVE_MODE_SMARTTAGS,
     DEFAULT_KEEPALIVE_INTERVAL,
     DEFAULT_MAX_LOCATION_AGE,
+    DEFAULT_MOVEMENT_THRESHOLD,
     DEFAULT_UPDATE_INTERVAL,
     DEGRADED_RENEW_INTERVAL,
     DOMAIN,
     LOCATION_RESULT_POLL_DELAYS,
     MIN_ACTIVE_INTERVAL,
     MIN_KEEPALIVE_INTERVAL,
+    MIN_MOVEMENT_THRESHOLD,
     MIN_UPDATE_INTERVAL,
     REQUEST_FAILED,
     REQUEST_OK,
@@ -74,7 +80,14 @@ from .const import (
     SETUP_AUTH_RETRY_DELAYS,
     SIGNAL_NEW_DEVICES,
 )
-from .models import DeviceState, device_from_store, state_from_store, state_to_store
+from .models import (
+    DeviceState,
+    device_from_store,
+    has_moved,
+    next_active_interval,
+    state_from_store,
+    state_to_store,
+)
 from .store import SessionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -134,6 +147,20 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                 MIN_ACTIVE_INTERVAL,
             )
         )
+        active_max = _int_option(
+            entry, CONF_ACTIVE_INTERVAL_MAX, DEFAULT_ACTIVE_INTERVAL_MAX, 0
+        )
+        self._active_interval_max = (
+            timedelta(seconds=active_max) if active_max else None
+        )
+        self._movement_threshold = _int_option(
+            entry,
+            CONF_MOVEMENT_THRESHOLD,
+            DEFAULT_MOVEMENT_THRESHOLD,
+            MIN_MOVEMENT_THRESHOLD,
+        )
+        # Current automatic interval of each device (backoff, in memory only).
+        self._active_intervals: dict[str, timedelta] = {}
         max_age = _int_option(entry, CONF_MAX_LOCATION_AGE, DEFAULT_MAX_LOCATION_AGE, 0)
         self.max_location_age = timedelta(minutes=max_age) if max_age else None
         self._store = SessionStore(hass, entry.entry_id)
@@ -390,7 +417,30 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         last = self._location_requested.get(device_id)
         if last is None:
             return True
-        return now - last >= self._active_interval - _ACTIVE_INTERVAL_TOLERANCE
+        interval = self._active_intervals.get(device_id, self._active_interval)
+        return now - last >= interval - _ACTIVE_INTERVAL_TOLERANCE
+
+    def _update_backoff(
+        self,
+        device_id: str,
+        before: StfLocation | None,
+        after: StfLocation | None,
+    ) -> None:
+        """Lengthen the automatic interval while the device stays put."""
+        moved = has_moved(before, after, self._movement_threshold)
+        interval = next_active_interval(
+            self._active_intervals.get(device_id, self._active_interval),
+            self._active_interval,
+            self._active_interval_max,
+            moved,
+        )
+        self._active_intervals[device_id] = interval
+        _LOGGER.debug(
+            "%s: moved=%s, next automatic request in %s",
+            self._states[device_id].device.name if device_id in self._states else device_id,
+            moved,
+            interval,
+        )
 
     async def _async_update_data(self) -> dict[str, DeviceState]:
         try:
@@ -614,15 +664,19 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
 
         async def _run() -> None:
             try:
-                await self._send_location_request(device_id)
+                await self._send_location_request(device_id, automatic=True)
             except HomeAssistantError as err:
                 _LOGGER.debug("Active location request failed: %s", err)
+                # Not sent: no new position, so count it as staying put.
+                self._update_backoff(device_id, None, None)
 
         self.config_entry.async_create_background_task(
             self.hass, _run(), f"{DOMAIN} active location {device_id}"
         )
 
-    async def _send_location_request(self, device_id: str) -> None:
+    async def _send_location_request(
+        self, device_id: str, *, automatic: bool = False
+    ) -> None:
         state = self._state(device_id)
         device = state.device
         self._location_requested[device_id] = datetime.now(timezone.utc)
@@ -645,18 +699,27 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         self.async_update_listeners()
         task = self.config_entry.async_create_background_task(
             self.hass,
-            self._collect_location(state, sent, sent_at),
+            self._collect_location(state, sent, sent_at, automatic=automatic),
             f"{DOMAIN} location result {device_id}",
         )
         self._location_tasks[device_id] = task
         task.add_done_callback(lambda _t: self._location_tasks.pop(device_id, None))
 
     async def _collect_location(
-        self, state: DeviceState, operations: list[str], sent_at: datetime
+        self,
+        state: DeviceState,
+        operations: list[str],
+        sent_at: datetime,
+        *,
+        automatic: bool = False,
     ) -> None:
-        """Poll each operation's result (and, for tags, their location)."""
+        """Poll each operation's result (and, for tags, their location).
+
+        For automatic requests the outcome also sets the next interval.
+        """
         device = state.device
-        previous = state.location.reported_at if state.location else None
+        before = state.location
+        previous = before.reported_at if before else None
         pending = list(operations)
 
         for delay in LOCATION_RESULT_POLL_DELAYS:
@@ -697,11 +760,15 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
 
             if not pending:
                 state.request = REQUEST_OK
+                if automatic:
+                    self._update_backoff(device.device_id, before, state.location)
                 self.async_set_updated_data(dict(self._states))
                 return
             self.async_update_listeners()
 
         state.request = REQUEST_TIMEOUT
+        if automatic:
+            self._update_backoff(device.device_id, before, state.location)
         self.async_update_listeners()
         await self.async_request_refresh()
 
@@ -765,6 +832,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                     "request": state.request,
                     "auto_location": self.auto_location(device_id),
                     "location_requested": self._location_requested.get(device_id),
+                    "active_interval": self._active_intervals.get(
+                        device_id, self._active_interval
+                    ).total_seconds(),
                     "connection": asdict(state.connection) if state.connection else None,
                     "lock": asdict(state.lock) if state.lock else None,
                     "last_operation": (

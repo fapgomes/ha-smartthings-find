@@ -104,12 +104,20 @@ in again.
 | Default SmartTag mode | Passive | Active asks the tag for its position automatically |
 | Default mode for other devices | Passive | Active asks for the position and battery automatically (uses the device's battery) |
 | Automatic update interval | 300 s | Minimum time between automatic requests to the same device; rounded up to the next update |
+| Maximum automatic update interval | 0 (fixed) | While a device stays put, the time between automatic requests doubles up to this value; it returns to the automatic update interval as soon as the device moves |
+| Movement distance | 150 m | A new position farther than this (or than its accuracy) from the previous one counts as movement |
 | Maximum position age | 0 (no limit) | Minutes after which the tracker stops reporting an old position (state `unknown`) |
 
 The modes are only defaults: each device has an *Automatic location update*
 switch that overrides them, so active mode can be turned on for one phone
 without waking every device in the account. A press of *Update location*
 also restarts that device's automatic interval.
+
+**Location history.** Samsung only keeps the last position, so the history in
+Home Assistant has one point per answered request. For a detailed track with
+little battery use, set the automatic update interval to 120 s and the
+maximum to 1200 s: a device that moves is asked every 2 minutes, and one that
+stays put every 4, 8, 16 and then 20 minutes.
 
 **Using the tracker in a `person`.** Samsung keeps the last position of a
 device that is off, offline or not asked for a while, and that position can
