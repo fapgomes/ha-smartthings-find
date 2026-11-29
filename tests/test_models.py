@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import api
 import models
@@ -47,3 +47,53 @@ def test_old_store_entries_without_state() -> None:
     assert restored.device.is_tag
     assert restored.battery is None and restored.location is None
     assert restored.auto_location is None  # follows the mode in the options
+
+
+def loc(lat: float, lon: float, acc: float | None, at: datetime) -> api.StfLocation:
+    return api.StfLocation(lat, lon, acc, at, "LOCATION")
+
+
+def test_distance_m_known_value() -> None:
+    # 0.01° of latitude is about 1112 m.
+    distance = models.distance_m(loc(41.0, -8.0, 10, T1), loc(41.01, -8.0, 10, T2))
+    assert abs(distance - 1112) < 5
+
+
+def test_has_moved_true_beyond_threshold() -> None:
+    assert models.has_moved(loc(41.0, -8.0, 10, T1), loc(41.01, -8.0, 10, T2), 150)
+
+
+def test_has_moved_false_within_threshold() -> None:
+    # About 111 m.
+    assert not models.has_moved(loc(41.0, -8.0, 10, T1), loc(41.001, -8.0, 10, T2), 150)
+
+
+def test_has_moved_ignores_jitter_within_accuracy() -> None:
+    assert not models.has_moved(loc(41.0, -8.0, 10, T1), loc(41.01, -8.0, 2000, T2), 150)
+
+
+def test_has_moved_requires_newer_location() -> None:
+    assert not models.has_moved(loc(41.0, -8.0, 10, T2), loc(41.01, -8.0, 10, T1), 150)
+    assert not models.has_moved(loc(41.0, -8.0, 10, T1), None, 150)
+
+
+def test_has_moved_first_location_counts() -> None:
+    assert models.has_moved(None, loc(41.0, -8.0, 10, T1), 150)
+
+
+def test_next_interval_doubles_up_to_max() -> None:
+    fast, slow = timedelta(seconds=120), timedelta(seconds=1200)
+    assert models.next_active_interval(fast, fast, slow, False) == timedelta(seconds=240)
+    assert models.next_active_interval(timedelta(seconds=960), fast, slow, False) == slow
+    assert models.next_active_interval(slow, fast, slow, False) == slow
+
+
+def test_next_interval_resets_on_movement() -> None:
+    fast, slow = timedelta(seconds=120), timedelta(seconds=1200)
+    assert models.next_active_interval(slow, fast, slow, True) == fast
+
+
+def test_next_interval_disabled_when_max_not_above_fast() -> None:
+    fast = timedelta(seconds=300)
+    assert models.next_active_interval(fast, fast, None, False) == fast
+    assert models.next_active_interval(fast, fast, timedelta(seconds=120), False) == fast

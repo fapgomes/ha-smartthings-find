@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import MISSING, asdict, dataclass, field, fields
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 try:
@@ -114,3 +115,47 @@ def state_from_store(device_id: str, data: dict[str, Any]) -> DeviceState:
     return state
 
 
+# ----------------------------------------------------------------------
+# Backoff of automatic location requests
+
+_EARTH_RADIUS_M = 6_371_000
+
+
+def distance_m(a: StfLocation, b: StfLocation) -> float:
+    """Great-circle distance between two positions, in metres."""
+    lat1, lat2 = math.radians(a.latitude), math.radians(b.latitude)
+    dlat = lat2 - lat1
+    dlon = math.radians(b.longitude - a.longitude)
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 2 * _EARTH_RADIUS_M * math.asin(math.sqrt(h))
+
+
+def has_moved(
+    before: StfLocation | None, after: StfLocation | None, threshold_m: float
+) -> bool:
+    """Whether ``after`` is a newer position clearly away from ``before``.
+
+    Positions closer than either fix's accuracy are treated as the same
+    place, so a coarse network fix does not count as movement.
+    """
+    if after is None:
+        return False
+    if before is None:
+        return True
+    if after.reported_at <= before.reported_at:
+        return False
+    limit = max(threshold_m, before.accuracy or 0, after.accuracy or 0)
+    return distance_m(before, after) > limit
+
+
+def next_active_interval(
+    current: timedelta, fast: timedelta, slow: timedelta | None, moved: bool
+) -> timedelta:
+    """The time until the next automatic request to a device.
+
+    It doubles while the device stays put, up to ``slow``, and goes back to
+    ``fast`` when it moves. Without a ``slow`` above ``fast`` it stays fixed.
+    """
+    if slow is None or slow <= fast or moved:
+        return fast
+    return min(current * 2, slow)
