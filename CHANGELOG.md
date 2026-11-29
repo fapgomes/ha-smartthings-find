@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.4.0 — 2026-11-29
+
+### Added
+
+- **Automatic location requests back off while a device stays put.** With the
+  new *Maximum automatic update interval* above the automatic update
+  interval, the time between automatic requests to a device doubles each time
+  it answers from the same place (or does not answer), up to that maximum,
+  and returns to the automatic update interval as soon as it moves. The new
+  *Movement distance* (150 m by default) sets how far counts as moving; a
+  position within its own accuracy never does. The default maximum of 0 keeps
+  the interval fixed, as before. With an automatic interval of 120 s and a
+  maximum of 1200 s, the location history gets a point every 2 minutes while
+  moving and a request at most every 20 minutes while still. The current
+  interval of each device is in the diagnostics.
+
+### Fixed
+
+- **No more old positions recorded as new after a failed update.** A failed
+  update (a DNS error, for instance) made the trackers unavailable, and the
+  recovery wrote the unchanged position again with a new timestamp, so the
+  history showed it as a new point. Trackers now keep their position through
+  failed updates, apply the maximum position age while updates keep failing,
+  and become unavailable only when Samsung refuses the session for good.
+
 ## 2.3.3 — 2026-10-25
 
 ### Fixed
