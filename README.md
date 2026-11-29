@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/fapgomes/ha-smartthings-find/releases"><img src="https://img.shields.io/github/v/release/fapgomes/ha-smartthings-find?style=flat-square&label=Release" alt="Release"></a>
-  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-Custom-41BDF5?style=flat-square" alt="HACS Custom"></a>
+  <a href="https://hacs.xyz"><img src="https://img.shields.io/badge/HACS-Default-41BDF5?style=flat-square" alt="HACS Default"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/fapgomes/ha-smartthings-find?style=flat-square&label=License" alt="License"></a>
 </p>
 
@@ -27,9 +27,11 @@ and ask them for their current position.
 
 [![Open the repository in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=fapgomes&repository=ha-smartthings-find&category=integration)
 
-1. Click the button above (or, in HACS: ⋮ → **Custom repositories** →
-   `https://github.com/fapgomes/ha-smartthings-find`, type **Integration**).
-2. Download **SmartThings Find** and restart Home Assistant.
+The integration is in the HACS default list, so there is no repository to
+add:
+
+1. In HACS, search for **SmartThings Find** (or click the button above).
+2. Download it and restart Home Assistant.
 
 ### Manual
 
