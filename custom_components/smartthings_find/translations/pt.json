@@ -11,7 +11,7 @@
       },
       "account": {
         "title": "Conta Samsung",
-        "description": "1. Copie este [link de início de sessão da conta Samsung]({login_url}) (botão direito → *Copiar endereço do link*), mas ainda não o abra.\n2. Num novo separador do browser, num computador, prima **F12**, abra o separador **Rede** (Network) e ative **Preservar registo** (Preserve log; no Firefox: ⚙ → **Persistir registos**).\n3. Cole o link nesse separador e inicie sessão, com o segundo fator se for pedido. No fim a página parece não fazer nada: é normal.\n4. Escreva `ms-app` na caixa **Filtrar** do separador Rede, clique com o botão direito no pedido que aparece → **Copiar** → **Copiar URL** e cole-o abaixo **logo a seguir** (o código expira em poucos minutos).\n\nO Home Assistant guarda a autorização obtida e inicia sozinho uma nova sessão do SmartThings Find sempre que a Samsung termina a atual. A palavra-passe nunca chega ao Home Assistant.",
+        "description": "1. Copie este [link de início de sessão da conta Samsung]({login_url}) (botão direito → *Copiar endereço do link*), mas ainda não o abra.\n2. Num novo separador do browser, num computador, prima **F12**, abra o separador **Consola** (Console) e ative **Preservar registo** (Preserve log; no Chrome/Edge: ⚙ → **Preferências** → **Consola** → **Preservar registo**; no Firefox: ⚙ → **Persistir registos**). As ferramentas de programador só veem o separador onde estão abertas.\n3. Cole o link nesse separador e inicie sessão, com o segundo fator se for pedido. No fim a página parece não fazer nada: é normal.\n4. Escreva `ms-app` no filtro da Consola. No Chrome/Edge aparece `Not allowed to launch 'ms-app://…'` ou `Failed to launch 'ms-app://…'`; copie o endereço completo dessa mensagem.\n5. Se a Consola não mostrar nada, abra **Rede** (Network) com **Preservar registo**, limpe o filtro, selecione o último pedido a `account.samsung.com` e copie `location: ms-app://…` dos **Cabeçalhos da resposta** (ou o URL de um pedido `ms-app://` cancelado). Cole-o abaixo **logo a seguir** (o código expira em poucos minutos).\n\nO Home Assistant guarda a autorização obtida e inicia sozinho uma nova sessão do SmartThings Find sempre que a Samsung termina a atual. A palavra-passe nunca chega ao Home Assistant.",
         "data": {
           "redirect_uri": "Endereço que começa por ms-app://",
           "update_interval": "Intervalo de atualização (segundos)",
@@ -24,7 +24,7 @@
           "max_location_age": "Idade máxima da posição (minutos, 0 = sem limite)"
         },
         "data_description": {
-          "redirect_uri": "O endereço `ms-app://…` copiado do separador Rede.",
+          "redirect_uri": "O endereço `ms-app://…` da mensagem da Consola ou do cabeçalho `Location` do último redirecionamento.",
           "active_interval": "Tempo mínimo entre pedidos automáticos de localização ao mesmo dispositivo. Os pedidos só são enviados nas atualizações, por isso o intervalo real é arredondado para a atualização seguinte.",
           "active_interval_max": "Enquanto o dispositivo está parado, o tempo entre pedidos automáticos duplica até este valor e volta ao intervalo de atualização automática assim que o dispositivo se mexe. 0 mantém o intervalo fixo.",
           "movement_threshold": "Uma posição nova mais longe do que isto (ou do que a sua precisão) da anterior conta como movimento.",
@@ -79,7 +79,7 @@
       "cannot_connect": "Não foi possível contactar o SmartThings Find. Tente mais tarde.",
       "no_devices": "A sessão foi iniciada, mas a conta não tem dispositivos.",
       "unknown": "Resposta inesperada do SmartThings Find.",
-      "invalid_redirect": "Este não é o endereço deste início de sessão. Copie novamente o endereço `ms-app://` completo.",
+      "invalid_redirect": "Este não é o endereço deste início de sessão. Copie novamente o endereço `ms-app://` completo da mensagem da Consola ou do cabeçalho `Location` do redirecionamento.",
       "login_expired": "O link de início de sessão expirou. Use o novo link acima.",
       "account_rejected": "A Samsung rejeitou o início de sessão. Inicie sessão novamente com o novo link acima e cole o endereço logo a seguir."
     },
