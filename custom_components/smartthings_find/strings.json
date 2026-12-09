@@ -11,7 +11,7 @@
       },
       "account": {
         "title": "Samsung Account",
-        "description": "1. Copy this [Samsung Account sign-in link]({login_url}) (right-click → *Copy link*), but do not open it yet.\n2. In a new browser tab on a computer, press **F12**, open the **Network** tab and tick **Preserve log** (Firefox: ⚙ → **Persist Logs**).\n3. Paste the link in that tab and sign in, with the second factor if asked. At the end the page seems to do nothing: that is expected.\n4. Type `ms-app` in the **Filter** box of the Network tab, right-click the request that appears → **Copy** → **Copy URL**, and paste it below **right away** (the code in it expires in a few minutes).\n\nHome Assistant keeps the resulting authorization and signs in a new SmartThings Find session by itself whenever Samsung ends the current one. Your password never reaches Home Assistant.",
+        "description": "1. Copy this [Samsung Account sign-in link]({login_url}) (right-click → *Copy link*), but do not open it yet.\n2. In a new browser tab on a computer, press **F12**, open the **Console** tab and turn on **Preserve log** (Chrome/Edge: ⚙ → **Preferences** → **Console** → **Preserve log**; Firefox: ⚙ → **Persist Logs**). Developer tools only see the tab where they are open.\n3. Paste the link in that tab and sign in, with the second factor if asked. At the end the page seems to do nothing: that is expected.\n4. Type `ms-app` in the Console's filter. Chrome/Edge log `Not allowed to launch 'ms-app://…'` or `Failed to launch 'ms-app://…'`; copy the whole address from that message.\n5. If the Console shows nothing, open **Network** with **Preserve log**, clear the filter, select the last request to `account.samsung.com` and copy `location: ms-app://…` from its **Response Headers** (or the URL of a canceled `ms-app://` request). Paste it below **right away** (the code expires in a few minutes).\n\nHome Assistant keeps the resulting authorization and signs in a new SmartThings Find session by itself whenever Samsung ends the current one. Your password never reaches Home Assistant.",
         "data": {
           "redirect_uri": "Address starting with ms-app://",
           "update_interval": "Update interval (seconds)",
@@ -24,7 +24,7 @@
           "max_location_age": "Maximum position age (minutes, 0 = no limit)"
         },
         "data_description": {
-          "redirect_uri": "The `ms-app://…` address copied from the Network tab.",
+          "redirect_uri": "The `ms-app://…` address from the Console error or the last redirect's `Location` header.",
           "active_interval": "Minimum time between automatic location requests to the same device. Requests are only sent on updates, so the real interval is rounded up to the next update.",
           "active_interval_max": "While a device stays put, the time between automatic requests doubles up to this value; it returns to the automatic update interval as soon as the device moves. 0 keeps the interval fixed.",
           "movement_threshold": "A new position farther than this (or than its accuracy) from the previous one counts as movement.",
@@ -79,7 +79,7 @@
       "cannot_connect": "Could not reach SmartThings Find. Try again later.",
       "no_devices": "Signed in, but the account has no devices.",
       "unknown": "Unexpected response from SmartThings Find.",
-      "invalid_redirect": "This is not the address of this sign-in. Copy the whole `ms-app://` address again.",
+      "invalid_redirect": "This is not the address of this sign-in. Copy the whole `ms-app://` address from the Console error or the redirect's `Location` header.",
       "login_expired": "The sign-in link expired. Use the new link above.",
       "account_rejected": "Samsung rejected the sign-in. Sign in again with the new link above, and paste the address right away."
     },
