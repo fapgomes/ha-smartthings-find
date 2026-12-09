@@ -53,24 +53,39 @@ in a new SmartThings Find session whenever Samsung ends the current one.
 At the end of the sign-in, Samsung sends the browser to an address starting
 with `ms-app://`, meant for Samsung's Windows app. A normal browser cannot
 open it and **shows nothing**: the page just stays as it is. That address
-is what Home Assistant needs, and the browser's developer tools show it.
-Use a computer with Chrome, Edge or Firefox:
+is what Home Assistant needs. It appears in the **Console** of the browser's
+developer tools, and sometimes in the **Network** tab. Use a computer with
+Chrome, Edge or Firefox:
 
 1. In the dialog, choose **Samsung Account**. Copy the sign-in link it shows
    (right-click → *Copy link*), but do not open it yet.
 2. Open a new browser tab, press **F12** (or `Ctrl`+`Shift`+`I`; on a Mac
-   `Cmd`+`Option`+`I`) and open the **Network** tab of the developer tools.
-   Tick **Preserve log** (Firefox: ⚙ → **Persist Logs**), so the list is
-   not cleared when the page changes.
+   `Cmd`+`Option`+`I`) and open the **Console** tab of the developer tools.
+   Turn on **Preserve log** (Chrome/Edge: ⚙ → **Preferences** → **Console** →
+   **Preserve log**; Firefox: ⚙ → **Persist Logs**), so the message is not
+   cleared when the page changes.
 3. Paste the link in that tab's address bar and sign in to your Samsung
-   account, with the second factor if asked.
-4. When the sign-in ends, type `ms-app` in the **Filter** box of the Network
-   tab. One request appears (marked as cancelled or failed). Right-click it →
-   **Copy** → **Copy URL**.
-5. Back in Home Assistant, paste it in the field and submit **right away**:
+   account, with the second factor if asked. Keep using this tab: developer
+   tools only see the tab where they are open.
+4. When the sign-in ends, type `ms-app` in the Console's filter. Chrome and
+   Edge log `Not allowed to launch 'ms-app://…'` or
+   `Failed to launch 'ms-app://…'`. Copy the whole address from that message
+   (right-click → **Copy string contents**, or select the address).
+5. If the Console shows nothing, open **Network** and turn on **Preserve
+   log**. Clear the filter, select the last request to `account.samsung.com`
+   and look for `location: ms-app://…` under **Response Headers**. A
+   `ms-app://` request marked *(canceled)* or *(failed)* also works; copy its
+   URL.
+6. Back in Home Assistant, paste it in the field and submit **right away**:
    the link is valid for 15 minutes and the code in the address for a few
    minutes only. If it was too slow, the dialog shows a new link; start
    again from step 3.
+
+> [!TIP]
+> If neither the Console nor the Network tab shows an `ms-app://` address,
+> the browser dropped the redirect before the developer tools saw it. Use the
+> **Browser Cookie header** method below instead; it is a supported fallback.
+> You can switch methods later with **Reconfigure**.
 
 Your password and second factor are only typed on Samsung's page. The
 authorization is stored in the config entry; treat a Home Assistant backup
@@ -191,6 +206,12 @@ again. The entities may then get different IDs.
 
 ## Troubleshooting
 
+- **No `ms-app://` address after the Samsung Account sign-in:** the browser
+  can block the redirect before it becomes a network request. Check the
+  **Console** with **Preserve log** turned on (see the sign-in steps above),
+  then the last `302` response's `location` header in **Network**. If neither
+  shows the address, use the **Browser Cookie header** method; it does not
+  depend on the browser opening the `ms-app://` link.
 - **Devices that disappear:** Samsung sometimes keeps accepting a session but
   stops returning some devices. The integration detects this and signs in a
   new session (Samsung Account, at most every 30 minutes) or asks for a new
