@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.4.1 — 2026-12-11
+
+### Fixed
+
+- **Samsung Account sign-in instructions that work in current browsers.**
+  Chrome and Edge now block the `ms-app://` redirect before it becomes a
+  network request, so the address no longer shows in the developer tools'
+  **Network** tab (#1). The README and the sign-in dialog now point to the
+  **Console**, where the browser logs `Failed to launch 'ms-app://…'`, with
+  the redirect's `location` response header as a fallback and the Browser
+  Cookie header method as the last resort. Thanks to @Jakeler for finding out
+  where the address went and for the fix (#4).
+- **The sign-in field accepts the whole copied text.** Pasting the full
+  Console message or the `location: ms-app://…` header line now works; until
+  now only the bare address was accepted.
+
 ## 2.4.0 — 2026-11-29
 
 ### Added
