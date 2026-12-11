@@ -212,6 +212,13 @@ again. The entities may then get different IDs.
   then the last `302` response's `location` header in **Network**. If neither
   shows the address, use the **Browser Cookie header** method; it does not
   depend on the browser opening the `ms-app://` link.
+- **The cookie session ends every day or so:** with a cookie, Home Assistant
+  only has that one session. It keeps it alive, but once Samsung ends it, it
+  cannot start a new one and asks for a new cookie. Switch to the **Samsung
+  Account** method with **Reconfigure** (or in the re-authentication dialog):
+  it signs in a new session by itself. If you keep the cookie, take it from a
+  private window and close it without signing out (see
+  [Browser Cookie header](#browser-cookie-header)).
 - **Devices that disappear:** Samsung sometimes keeps accepting a session but
   stops returning some devices. The integration detects this and signs in a
   new session (Samsung Account, at most every 30 minutes) or asks for a new
