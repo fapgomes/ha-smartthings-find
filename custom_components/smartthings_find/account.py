@@ -18,6 +18,7 @@ from dataclasses import asdict, dataclass
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 from typing import Any
@@ -49,6 +50,11 @@ WEB_FIND_SCOPE = "iot.client"
 PENDING_MAX_AGE = 900
 
 _SAMSUNG_ACCOUNT_DOMAINS = ("account.samsung.com", "samsungosp.com")
+
+# The callback inside whatever was copied with it: a Console message such as
+# "Failed to launch 'ms-app://…' because …", or a "location: ms-app://…"
+# response header line.
+_CALLBACK_IN_TEXT = re.compile(r"ms-app://[^\s'\"<>]+", re.IGNORECASE)
 
 
 class AccountAuthError(StfAuthError):
@@ -179,6 +185,10 @@ def trusted_auth_server(value: str) -> str:
 def parse_callback(redirect_uri: str, pending: PendingLogin) -> tuple[str, str, str]:
     """Return ``(auth_server_url, code, login_id)`` from the pasted callback."""
     text = (redirect_uri or "").strip()
+    if found := _CALLBACK_IN_TEXT.search(text):
+        # A trailing full stop or comma belongs to the sentence, not to the
+        # address: Samsung's values are hex.
+        text = found.group(0).rstrip(".,;")
     expected = urlsplit(REDIRECT_URI)
     try:
         actual = urlsplit(text)

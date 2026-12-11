@@ -105,6 +105,25 @@ def test_parse_callback_decrypts_fields() -> None:
     assert account.parse_callback(f"  {_callback(pending)}\n", pending)[1] == "code-1"
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        # Chrome/Edge Console messages, copied whole.
+        "Failed to launch '{}' because the scheme does not have a registered handler.",
+        "Not allowed to launch '{}' because a user gesture is required.",
+        # Network tab response header, copied with its name.
+        "location: {}",
+        'Location: "{}"',
+        # Copied as the end of a sentence.
+        "{}.",
+    ],
+)
+def test_parse_callback_finds_the_address_in_pasted_text(template: str) -> None:
+    pending = _pending()
+    pasted = template.format(_callback(pending))
+    assert account.parse_callback(pasted, pending)[1] == "code-1"
+
+
 def test_parse_callback_rejects_other_sign_ins_and_addresses() -> None:
     pending = _pending()
     with pytest.raises(account.AccountRedirectError):
