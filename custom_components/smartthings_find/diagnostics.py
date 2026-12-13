@@ -27,6 +27,12 @@ TO_REDACT = {
     "latitude",
     "longitude",
     "encLocation",
+    # A JSON string that repeats ``extra``, Wi-Fi BSSID included: key-based
+    # redaction cannot reach inside it, and ``extra`` already has the rest.
+    "extraFromDM",
+    "deviceAddress",
+    "uuid",
+    "ospSeq",
     "bssid",
     "ssid",
     "mqttUrl",
