@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.4.2 — 2026-12-13
+
+### Added
+
+- **Diagnostics show what each device list of the account holds.** A new
+  `device_lists` section gives, for every list Samsung returns (your own
+  devices and `childrenDeviceList`, the family members' devices), the number
+  of entries and of devices per type, with no identifiers. It tells a session
+  that stopped returning SmartTags from tags that belong to another account
+  (#5).
+- **README:** why a Browser Cookie header session keeps ending, and that the
+  Samsung Account method renews it by itself (#2).
+
+### Fixed
+
+- **Diagnostics no longer include the Wi-Fi BSSID.** Samsung repeats each
+  operation's details in a text field (`extraFromDM`) that the key-based
+  redaction could not reach, so a diagnostics download showed the BSSID of
+  the Wi-Fi network where each device was last located. That field is now
+  redacted, together with the device's `uuid`, `ospSeq` and `deviceAddress`.
+  If you attached diagnostics from an earlier version to a public issue,
+  consider removing them.
+
 ## 2.4.1 — 2026-12-11
 
 ### Fixed
