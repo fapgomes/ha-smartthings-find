@@ -178,6 +178,41 @@ def test_get_devices_parses_and_unescapes_names() -> None:
     assert fake.calls[0] == ("chkLogin.do", "session-1")
 
 
+def test_summarize_device_lists_counts_types_at_any_depth() -> None:
+    payload = {
+        "deviceList": DEVICE_LIST["deviceList"],
+        "childrenDeviceList": [
+            {
+                "usrId": "child",
+                "deviceList": [
+                    {"dvceID": "300", "deviceTypeCode": "TAG"},
+                    {"dvceID": "301", "deviceType": "phone"},
+                ],
+            }
+        ],
+        "resultCode": "00",
+    }
+
+    assert api.summarize_device_lists(payload) == {
+        "deviceList": {"entries": 3, "types": {"TAG": 1, "WEARABLE": 1}},
+        "childrenDeviceList": {"entries": 1, "types": {"PHONE": 1, "TAG": 1}},
+    }
+    assert api.summarize_device_lists(None) == {}
+
+
+def test_get_device_list_returns_devices_and_summary() -> None:
+    fake = FakeStf()
+    fake.handlers["device/getDeviceList.do"] = json_response(DEVICE_LIST)
+
+    devices, summary = run(fake, lambda client: client.get_device_list())
+
+    assert [d.device_id for d in devices] == ["100", "200"]
+    assert summary == {
+        "deviceList": {"entries": 3, "types": {"TAG": 1, "WEARABLE": 1}},
+        "childrenDeviceList": {"entries": 0, "types": {}},
+    }
+
+
 def test_session_expired_body_raises_auth_error() -> None:
     fake = FakeStf()
     fake.chk_body = "Logout"

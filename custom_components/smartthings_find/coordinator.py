@@ -171,6 +171,8 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         # jar are shared and rotate.
         self._lock = asyncio.Lock()
         self._states: dict[str, DeviceState] = {}
+        # Counts and types per list of the last getDeviceList.do, for diagnostics.
+        self._device_lists: dict[str, Any] = {}
         self._auth_failures = 0
         self._last_request = datetime.min.replace(tzinfo=timezone.utc)
         self._degraded_reported = False
@@ -461,7 +463,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
 
     async def _async_poll(self) -> dict[str, DeviceState]:
         try:
-            devices = await self._request(lambda client: client.get_devices())
+            devices, self._device_lists = await self._request(
+                lambda client: client.get_device_list()
+            )
         except StfAuthError as err:
             raise self._auth_failed(err) from err
         except StfError as err:
@@ -833,6 +837,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             "auth_failures": self._auth_failures,
             "degraded_reported": self._degraded_reported,
             "last_request": self._last_request.isoformat(),
+            "device_lists": self._device_lists,
             "devices": {
                 device_id: {
                     "name": state.device.name,

@@ -443,6 +443,41 @@ def _parse_device(raw: dict[str, Any]) -> StfDevice | None:
     )
 
 
+def _count_device_types(value: Any, counts: dict[str, int]) -> None:
+    if isinstance(value, list):
+        for item in value:
+            _count_device_types(item, counts)
+    elif isinstance(value, dict):
+        type_code = value.get("deviceTypeCode") or value.get("deviceType")
+        if type_code and (value.get("dvceID") or value.get("dvceId")):
+            key = str(type_code).upper()
+            counts[key] = counts.get(key, 0) + 1
+        for item in value.values():
+            if isinstance(item, (list, dict)):
+                _count_device_types(item, counts)
+
+
+def summarize_device_lists(payload: Any) -> dict[str, Any]:
+    """Describe the lists of a getDeviceList.do response without personal data.
+
+    For every list: how many entries it has and how many devices of each type
+    it holds, at any depth (the shape of ``childrenDeviceList`` is not
+    known). Only counts and type codes, so it is safe in diagnostics; it tells
+    a session that stopped returning SmartTags from tags that belong to a
+    family member.
+    """
+    if not isinstance(payload, dict):
+        return {}
+    summary: dict[str, Any] = {}
+    for key, value in payload.items():
+        if not isinstance(value, list):
+            continue
+        counts: dict[str, int] = {}
+        _count_device_types(value, counts)
+        summary[key] = {"entries": len(value), "types": dict(sorted(counts.items()))}
+    return summary
+
+
 def create_session(
     cookies: dict[str, str],
     base_url: URL = BASE_URL,
@@ -551,9 +586,16 @@ class StfClient:
             raise StfError(f"{path}: invalid JSON") from err
 
     async def get_devices(self) -> list[StfDevice]:
-        """Return the account's own devices (``deviceList``).
+        """Return the account's own devices (``deviceList``)."""
+        devices, _summary = await self.get_device_list()
+        return devices
 
-        ``childrenDeviceList`` (family members) is ignored for now.
+    async def get_device_list(self) -> tuple[list[StfDevice], dict[str, Any]]:
+        """Return the account's own devices and a summary of every list.
+
+        ``childrenDeviceList`` (family members) is not turned into devices
+        for now; the summary (see ``summarize_device_lists``) shows what it
+        holds.
         """
         payload = await self._post(PATH_DEVICE_LIST, {}, retry=True)
         raw_devices = payload.get("deviceList") if isinstance(payload, dict) else None
@@ -563,7 +605,7 @@ class StfClient:
         for raw in raw_devices:
             if isinstance(raw, dict) and (device := _parse_device(raw)):
                 devices.append(device)
-        return devices
+        return devices, summarize_device_lists(payload)
 
     async def get_snapshot(self, device_id: str) -> dict[str, Any]:
         """Last known operations for a device (``setLastSelect.do``)."""
