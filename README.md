@@ -70,7 +70,11 @@ Chrome, Edge or Firefox:
 4. When the sign-in ends, type `ms-app` in the Console's filter. Chrome and
    Edge log `Not allowed to launch 'ms-app://…'` or
    `Failed to launch 'ms-app://…'`. Copy the whole address from that message
-   (right-click → **Copy string contents**, or select the address).
+   (right-click → **Copy string contents**, or select the address). They can
+   also log `Failed to load resource: net::ERR_UNKNOWN_URL_SCHEME`, with the
+   address as the link on the right of the message: right-click the link →
+   **Copy link address**. If the filter hides that message, clear the filter
+   and look among the red errors.
 5. If the Console shows nothing, open **Network** and turn on **Preserve
    log**. Clear the filter, select the last request to `account.samsung.com`
    and look for `location: ms-app://…` under **Response Headers**. A
