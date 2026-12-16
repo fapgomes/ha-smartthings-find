@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryError
 from homeassistant.helpers.device_registry import DeviceEntry
 
 from .account import AccountGrant
@@ -16,7 +16,8 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import StfConfigEntry, StfCoordinator
-from .store import SessionStore
+from .identity import is_legacy_unique_id
+from .store import SessionStore, async_other_account_ids, async_stored_account_id
 
 PLATFORMS = [
     Platform.BINARY_SENSOR,
@@ -36,6 +37,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: StfConfigEntry) -> bool:
     elif method != AUTH_METHOD_COOKIE:
         raise ConfigEntryAuthFailed(f"Unknown sign-in method {method!r}")
 
+    await _async_identify_entry(hass, entry)
+
     coordinator = StfCoordinator(hass, entry)
     await coordinator.async_setup()
     try:
@@ -48,6 +51,26 @@ async def async_setup_entry(hass: HomeAssistant, entry: StfConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+async def _async_identify_entry(hass: HomeAssistant, entry: StfConfigEntry) -> None:
+    """Give an entry from before multiple accounts its account's unique ID.
+
+    Runs before the update listener is added, so it does not reload the
+    entry. Without a recorded account the entry keeps working as before and
+    is identified on a later start.
+    """
+    if not is_legacy_unique_id(entry.unique_id):
+        return
+    account = await async_stored_account_id(hass, entry)
+    if account is None:
+        return
+    if account in await async_other_account_ids(hass, entry.entry_id):
+        raise ConfigEntryError(
+            "This Samsung account is also set up in another SmartThings Find "
+            "entry. Delete the entry you do not use."
+        )
+    hass.config_entries.async_update_entry(entry, unique_id=account)
 
 
 async def _async_reload(hass: HomeAssistant, entry: StfConfigEntry) -> None:

@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from .api import BASE_URL, StfLocation
-from .coordinator import StfConfigEntry, StfCoordinator
+from .coordinator import StfConfigEntry, StfCoordinator, tracker_unique_id
 from .entity import StfEntity, async_setup_device_entities
 
 _ICON_BASE = f"{str(BASE_URL).rstrip('/')}/img/device_icon"
@@ -81,7 +81,7 @@ class StfTracker(StfEntity, TrackerEntity):
 
     def __init__(self, coordinator: StfCoordinator, device_id: str) -> None:
         super().__init__(coordinator, device_id)
-        self._attr_unique_id = f"{device_id}_tracker"
+        self._attr_unique_id = tracker_unique_id(device_id)
 
     @property
     def force_update(self) -> bool:

@@ -14,7 +14,8 @@ from homeassistant.config_entries import (
     ConfigFlowResult,
     OptionsFlow,
 )
-from homeassistant.core import callback
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import AbortFlow
 from homeassistant.helpers import selector
 
 from .account import (
@@ -66,6 +67,8 @@ from .const import (
     MIN_MOVEMENT_THRESHOLD,
     MIN_UPDATE_INTERVAL,
 )
+from .identity import account_id, replacement_verdict
+from .store import async_entry_account_id, async_other_account_ids
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -105,17 +108,36 @@ async def async_validate_cookie(cookie_line: str) -> list[StfDevice]:
         await session.close()
 
 
-async def _cookie_errors(cookie_line: str) -> dict[str, str]:
+async def _cookie_errors(cookie_line: str) -> tuple[dict[str, str], list[StfDevice]]:
     try:
         devices = await async_validate_cookie(cookie_line)
     except StfAuthError:
-        return {"base": "invalid_auth"}
+        return {"base": "invalid_auth"}, []
     except StfConnectionError:
-        return {"base": "cannot_connect"}
+        return {"base": "cannot_connect"}, []
     except StfError as err:
         _LOGGER.warning("Unexpected SmartThings Find response: %s", err)
-        return {"base": "unknown"}
-    return {} if devices else {"base": "no_devices"}
+        return {"base": "unknown"}, []
+    return ({} if devices else {"base": "no_devices"}), devices
+
+
+async def async_account_check(
+    hass: HomeAssistant, entry: ConfigEntry | None, devices: list[StfDevice]
+) -> tuple[str | None, str | None]:
+    """Which Samsung account ``devices`` belong to, and whether ``entry`` may use it.
+
+    Returns ``(error, account)``: error is None when the account may be used
+    (for a new entry when ``entry`` is None), else ``cannot_identify``,
+    ``already_configured`` (another entry has it) or ``wrong_account`` (the
+    entry belongs to a different account).
+    """
+    account = account_id(devices)
+    if account is None:
+        return "cannot_identify", None
+    current = await async_entry_account_id(hass, entry) if entry is not None else None
+    others = await async_other_account_ids(hass, entry.entry_id if entry else None)
+    verdict = replacement_verdict(current, others, account)
+    return (None if verdict == "ok" else verdict), account
 
 
 async def async_validate_grant(grant: AccountGrant) -> list[StfDevice]:
@@ -223,9 +245,7 @@ class StfConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        # Only one account for now: entities are keyed by device id alone.
-        await self.async_set_unique_id(DOMAIN)
-        self._abort_if_unique_id_configured()
+        # One entry per Samsung account; the account is known after sign-in.
         return self.async_show_menu(step_id="user", menu_options=["account", "cookie"])
 
     async def async_step_reauth(
@@ -249,11 +269,24 @@ class StfConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reconfigure", menu_options=["account", "cookie"]
         )
 
-    def _finish(
-        self, data: dict[str, Any], user_input: Mapping[str, Any]
-    ) -> ConfigFlowResult:
+    async def _async_finish(
+        self,
+        data: dict[str, Any],
+        user_input: Mapping[str, Any],
+        devices: list[StfDevice],
+    ) -> ConfigFlowResult | None:
+        """Create or update the entry; None when the account is unknown."""
+        error, account = await async_account_check(self.hass, self._entry, devices)
+        if account is None:
+            return None
+        if error is not None:
+            raise AbortFlow(error)
         if self._entry is not None:
-            return self.async_update_reload_and_abort(self._entry, data=data)
+            return self.async_update_reload_and_abort(
+                self._entry, data=data, unique_id=account
+            )
+        await self.async_set_unique_id(account)
+        self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title="SmartThings Find", data=data, options=_options_from_input(user_input)
         )
@@ -269,9 +302,14 @@ class StfConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None:
-            errors = await _cookie_errors(user_input[CONF_COOKIE])
+            errors, devices = await _cookie_errors(user_input[CONF_COOKIE])
             if not errors:
-                return self._finish(_cookie_data(user_input[CONF_COOKIE]), user_input)
+                result = await self._async_finish(
+                    _cookie_data(user_input[CONF_COOKIE]), user_input, devices
+                )
+                if result is not None:
+                    return result
+                errors = {"base": "cannot_identify"}
         return self.async_show_form(
             step_id="cookie",
             data_schema=self._schema({vol.Required(CONF_COOKIE): _COOKIE_SELECTOR}),
@@ -305,11 +343,16 @@ class StfConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> ConfigFlowResult:
         errors: dict[str, str] = {}
         if user_input is not None and self._pending is not None:
-            errors, grant = await self._async_account_errors(
+            errors, grant, devices = await self._async_account_errors(
                 self._pending, str(user_input.get(_FIELD_REDIRECT_URI) or "")
             )
             if grant is not None:
-                return self._finish(_account_data(grant), user_input)
+                result = await self._async_finish(
+                    _account_data(grant), user_input, devices
+                )
+                if result is not None:
+                    return result
+                errors = {"base": "cannot_identify"}
             if errors.get("base") != "invalid_redirect":
                 # A failed exchange spends the code: the next try needs a new link.
                 self._pending = None
@@ -333,36 +376,36 @@ class StfConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     async def _async_account_errors(
         pending: PendingLogin, redirect_uri: str
-    ) -> tuple[dict[str, str], AccountGrant | None]:
+    ) -> tuple[dict[str, str], AccountGrant | None, list[StfDevice]]:
         session = create_session({})
         try:
             grant = await async_complete_login(session, pending, redirect_uri)
         except AccountLoginExpiredError:
-            return {"base": "login_expired"}, None
+            return {"base": "login_expired"}, None, []
         except AccountRedirectError:
-            return {"base": "invalid_redirect"}, None
+            return {"base": "invalid_redirect"}, None, []
         except AccountAuthError:
-            return {"base": "account_rejected"}, None
+            return {"base": "account_rejected"}, None, []
         except StfConnectionError:
-            return {"base": "cannot_connect"}, None
+            return {"base": "cannot_connect"}, None, []
         except StfError as err:
             _LOGGER.warning("Unexpected Samsung Account response: %s", err)
-            return {"base": "unknown"}, None
+            return {"base": "unknown"}, None, []
         finally:
             await session.close()
 
         try:
             devices = await async_validate_grant(grant)
         except StfAuthError:
-            return {"base": "account_rejected"}, None
+            return {"base": "account_rejected"}, None, []
         except StfConnectionError:
-            return {"base": "cannot_connect"}, None
+            return {"base": "cannot_connect"}, None, []
         except StfError as err:
             _LOGGER.warning("Unexpected SmartThings Find response: %s", err)
-            return {"base": "unknown"}, None
+            return {"base": "unknown"}, None, []
         if not devices:
-            return {"base": "no_devices"}, None
-        return {}, grant
+            return {"base": "no_devices"}, None, []
+        return {}, grant, devices
 
     @staticmethod
     @callback
@@ -385,14 +428,21 @@ class StfOptionsFlow(OptionsFlow):
             errors = _settings_errors(user_input)
             cookie_line = str(user_input.get(CONF_COOKIE) or "").strip()
             if not errors and cookie_line and cookie_line != entry.data.get(CONF_COOKIE):
-                errors = await _cookie_errors(cookie_line)
+                errors, devices = await _cookie_errors(cookie_line)
                 if not errors:
-                    # Data and options in one update, so the entry reloads once.
-                    self.hass.config_entries.async_update_entry(
-                        entry,
-                        data=_cookie_data(cookie_line),
-                        options=_options_from_input(user_input),
+                    error, account = await async_account_check(
+                        self.hass, entry, devices
                     )
+                    if error is not None or account is None:
+                        errors = {"base": str(error)}
+                    else:
+                        # One update, so the entry reloads once.
+                        self.hass.config_entries.async_update_entry(
+                            entry,
+                            unique_id=account,
+                            data=_cookie_data(cookie_line),
+                            options=_options_from_input(user_input),
+                        )
             if not errors:
                 return self.async_create_entry(data=_options_from_input(user_input))
 
