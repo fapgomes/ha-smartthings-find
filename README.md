@@ -116,6 +116,19 @@ in again.
 > may end it. Treat the cookie like a password, since it gives access to your
 > devices' locations while the session is active.
 
+### More than one Samsung account
+
+Each Samsung account is its own entry: on the integration page, use **Add
+hub** and sign in with the other account. Sign in from a private browser
+window, or after signing out of the Samsung account in that browser:
+otherwise Samsung's sign-in page may continue with the account that is
+already signed in there. Every entry is called *SmartThings Find*; rename
+them (⋮ → **Rename**) to tell them apart.
+
+The same account cannot be added twice, and an entry only accepts a new
+sign-in (re-authentication, **Reconfigure** or a new cookie in the options)
+from the account it already belongs to.
+
 ### Options
 
 | Option | Default | Description |
@@ -228,6 +241,14 @@ again. The entities may then get different IDs.
   new session (Samsung Account, at most every 30 minutes) or asks for a new
   cookie. A device you removed from your Samsung account on purpose can
   be deleted from its device page in Home Assistant.
+- **"This Samsung account is already set up":** another entry already uses
+  that account. With two entries for one account, the one that cannot start
+  says so; delete the entry you do not use.
+- **"This is a different Samsung account":** an entry only accepts a sign-in
+  from its own account. To add another account, use **Add hub** instead.
+- **A device that moved to another Samsung account:** its old entry keeps it
+  as unavailable. Delete it from that entry's device page, and it appears
+  under the account it belongs to now after that entry reloads.
 - **Diagnostics:** on the integration page, ⋮ → **Download diagnostics**.
   They include the API responses, with the cookie, the account
   authorization, user IDs and coordinates redacted.
