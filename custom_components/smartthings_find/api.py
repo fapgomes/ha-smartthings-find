@@ -433,6 +433,8 @@ def _parse_device(raw: dict[str, Any]) -> StfDevice | None:
     # Names arrive HTML-escaped, sometimes twice.
     name = html.unescape(html.unescape(str(raw.get("modelName") or ""))).strip()
     user_id = raw.get("usrId")
+    if isinstance(user_id, bool) or not isinstance(user_id, (str, int)):
+        user_id = None
     return StfDevice(
         device_id=device_id,
         name=name or device_id,
