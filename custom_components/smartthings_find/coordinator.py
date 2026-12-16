@@ -16,7 +16,9 @@ from homeassistant.exceptions import (
     ConfigEntryNotReady,
     HomeAssistantError,
 )
+from homeassistant.const import Platform
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
@@ -51,7 +53,6 @@ from .const import (
     CONF_ACTIVE_MODE_SMARTTAGS,
     CONF_ACCOUNT,
     CONF_AUTH_METHOD,
-    CONF_COOKIE,
     CONF_KEEPALIVE_INTERVAL,
     CONF_MAX_LOCATION_AGE,
     CONF_MOVEMENT_THRESHOLD,
@@ -103,7 +104,7 @@ from .smartthings import (
     accept_language,
     create_st_session,
 )
-from .store import SessionStore
+from .store import SessionStore, session_source
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -120,6 +121,11 @@ def _int_option(entry: ConfigEntry, key: str, default: int, minimum: int) -> int
         return max(minimum, int(entry.options.get(key, default)))
     except (TypeError, ValueError):
         return default
+
+
+def tracker_unique_id(device_id: str) -> str:
+    """Unique ID of a device's tracker entity (format kept from upstream)."""
+    return f"{device_id}_tracker"
 
 
 class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
@@ -216,15 +222,20 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
     @property
     def _session_source(self) -> str:
         """What the stored session descends from: the cookie or the account."""
-        if (grant := self._account) is not None:
-            return f"{AUTH_METHOD_ACCOUNT}:{grant.user_id}:{grant.device_id}"
-        return str(self.config_entry.data.get(CONF_COOKIE) or "").strip()
+        return session_source(self.config_entry.data)
 
     async def async_setup(self) -> None:
         """Restore the session and the known devices, then validate the session."""
         await self._store.async_load()
+        # Devices saved before a change of sign-in may be another account's:
+        # they keep no account, so saving them again cannot identify this
+        # entry as that account (see ``SessionStore.account_id``).
+        saved_here = self._store.saved_by(self._session_source)
         for device_id, data in self._store.devices.items():
-            self._states[device_id] = state_from_store(device_id, data)
+            state = state_from_store(device_id, data)
+            if not saved_here:
+                state.device.user_id = None
+            self._states[device_id] = state
         # Installations upgraded from upstream have no device list stored yet;
         # the device registry still remembers them.
         registry = dr.async_get(self.hass)
@@ -677,6 +688,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             entry = self._registry_device(registry, device_id)
             if entry is not None and entry.disabled:
                 continue
+            if self.owned_elsewhere(device_id):
+                # Moved to another account that is set up too: not missing.
+                continue
             missing.append(state.device.name)
 
         lost: list[str] = []
@@ -981,6 +995,25 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             return False
         return parse_menu(state.raw.get("snapshot")).get(feature, True)
 
+    @callback
+    def owned_elsewhere(self, device_id: str) -> bool:
+        """Whether another entry has this device's entities.
+
+        A device keeps its Samsung id when it moves to another account. Its
+        old entry still knows it, and Home Assistant gives a registered entity
+        to any entry that adds it while it is not in use, so an entry that no
+        longer gets the device from Samsung leaves it to the entry that does.
+        """
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id(
+            Platform.DEVICE_TRACKER, DOMAIN, tracker_unique_id(device_id)
+        )
+        registered = registry.async_get(entity_id) if entity_id else None
+        return (
+            registered is not None
+            and registered.config_entry_id != self.config_entry.entry_id
+        )
+
     def is_served(self, device_id: str) -> bool:
         state = self._states.get(device_id)
         return state is not None and state.served
@@ -990,6 +1023,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         await self._persist()
 
     def diagnostics(self) -> dict[str, Any]:
+        stored_account = self._store.account_id(self._session_source)
         return {
             "auth_method": self.config_entry.data.get(
                 CONF_AUTH_METHOD, AUTH_METHOD_COOKIE
@@ -999,6 +1033,12 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             ),
             "auth_failures": self._auth_failures,
             "degraded_reported": self._degraded_reported,
+            # Booleans only: the account id identifies the person.
+            "account_identified": stored_account is not None,
+            "entry_identity_matches": (
+                stored_account is not None
+                and stored_account == self.config_entry.unique_id
+            ),
             "last_request": self._last_request.isoformat(),
             "device_lists": self._device_lists,
             "smartthings": self._smartthings_diagnostics(),
