@@ -81,10 +81,12 @@
       "unknown": "Resposta inesperada do SmartThings Find.",
       "invalid_redirect": "Este não é o endereço deste início de sessão. Copie novamente o endereço `ms-app://` completo da mensagem da Consola ou do cabeçalho `Location` do redirecionamento.",
       "login_expired": "O link de início de sessão expirou. Use o novo link acima.",
-      "account_rejected": "A Samsung rejeitou o início de sessão. Inicie sessão novamente com o novo link acima e cole o endereço logo a seguir."
+      "account_rejected": "A Samsung rejeitou o início de sessão. Inicie sessão novamente com o novo link acima e cole o endereço logo a seguir.",
+      "cannot_identify": "A sessão foi iniciada, mas o Home Assistant não conseguiu saber de que conta Samsung se trata, por isso não a consegue distinguir de outras contas."
     },
     "abort": {
-      "already_configured": "O SmartThings Find já está configurado.",
+      "already_configured": "Esta conta Samsung já está configurada no Home Assistant.",
+      "wrong_account": "Esta conta Samsung é diferente daquela a que esta entrada pertence. Para adicionar outra conta, use o botão para adicionar na página da integração.",
       "reauth_successful": "Início de sessão renovado.",
       "reconfigure_successful": "Início de sessão alterado.",
       "cannot_connect": "Não foi possível contactar o SmartThings Find. Tente mais tarde."
@@ -119,6 +121,9 @@
       "cannot_connect": "Não foi possível contactar o SmartThings Find. Tente mais tarde.",
       "no_devices": "O cookie funciona, mas a conta não tem dispositivos.",
       "unknown": "Resposta inesperada do SmartThings Find.",
+      "cannot_identify": "O cookie funciona, mas o Home Assistant não conseguiu saber a que conta Samsung pertence.",
+      "wrong_account": "Este cookie é de uma conta Samsung diferente daquela a que esta entrada pertence.",
+      "already_configured": "Este cookie é de uma conta Samsung que outra entrada já usa.",
       "max_below_interval": "O intervalo máximo tem de ser 0 ou pelo menos igual ao intervalo de atualização automática."
     }
   },

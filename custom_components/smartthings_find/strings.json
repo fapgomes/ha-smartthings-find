@@ -81,10 +81,12 @@
       "unknown": "Unexpected response from SmartThings Find.",
       "invalid_redirect": "This is not the address of this sign-in. Copy the whole `ms-app://` address from the Console error or the redirect's `Location` header.",
       "login_expired": "The sign-in link expired. Use the new link above.",
-      "account_rejected": "Samsung rejected the sign-in. Sign in again with the new link above, and paste the address right away."
+      "account_rejected": "Samsung rejected the sign-in. Sign in again with the new link above, and paste the address right away.",
+      "cannot_identify": "Signed in, but Home Assistant could not tell which Samsung account this is, so it cannot keep it apart from other accounts."
     },
     "abort": {
-      "already_configured": "SmartThings Find is already configured.",
+      "already_configured": "This Samsung account is already set up in Home Assistant.",
+      "wrong_account": "This is a different Samsung account from the one this entry belongs to. To add another account, use **Add hub** on the integration page instead.",
       "reauth_successful": "Sign-in renewed.",
       "reconfigure_successful": "Sign-in changed.",
       "cannot_connect": "Could not reach SmartThings Find. Try again later."
@@ -119,6 +121,9 @@
       "cannot_connect": "Could not reach SmartThings Find. Try again later.",
       "no_devices": "The cookie works, but the account has no devices.",
       "unknown": "Unexpected response from SmartThings Find.",
+      "cannot_identify": "The cookie works, but Home Assistant could not tell which Samsung account it belongs to.",
+      "wrong_account": "This cookie is for a different Samsung account from the one this entry belongs to.",
+      "already_configured": "This cookie is for a Samsung account that another entry already uses.",
       "max_below_interval": "The maximum interval must be 0 or at least the automatic update interval."
     }
   },
