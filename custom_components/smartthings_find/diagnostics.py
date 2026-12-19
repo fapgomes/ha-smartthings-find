@@ -44,6 +44,18 @@ TO_REDACT = {
     "imei",
     "serialNumber",
     "phoneNumber",
+    # SmartThings API (tags only the API returns)
+    "deviceUuid",
+    "stDid",
+    "saGuid",
+    "connectedUser",
+    "connectedDevice",
+    "findNode",
+    "exData",
+    "seData",
+    "requesterToken",
+    "access_token",
+    "refresh_token",
 }
 
 

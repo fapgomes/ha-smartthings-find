@@ -81,12 +81,19 @@ from .const import (
     SIGNAL_NEW_DEVICES,
 )
 from .models import (
+    SOURCE_SMARTTHINGS,
+    SOURCE_STF,
     DeviceState,
+    assign_smartthings,
     backoff_step,
     device_from_store,
+    device_from_tag,
+    drop_duplicate_stf,
+    report_from_geo,
     state_from_store,
     state_to_store,
 )
+from .smartthings import StClient as StApiClient, StSource
 from .store import SessionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -180,6 +187,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         self._degraded_renewal: datetime | None = None
         self._location_tasks: dict[str, asyncio.Task[None]] = {}
         self._location_requested: dict[str, datetime] = {}
+        # SmartThings API (Samsung Account entries only), created on first use.
+        self._st: StSource | None = None
+        self._st_unexpected: str | None = None
 
     # ------------------------------------------------------------------
     # Setup and teardown
@@ -290,6 +300,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         if self._client is not None:
             await self._client.session.close()
             self._client = None
+        if self._st is not None:
+            await self._st.client.close()
+            self._st = None
 
     async def async_remove_store(self) -> None:
         await self._store.async_remove()
@@ -416,7 +429,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         self.async_update_listeners()
 
     def _auto_location_due(self, device_id: str, now: datetime) -> bool:
-        if not self.auto_location(device_id):
+        if self._from_smartthings(device_id) or not self.auto_location(device_id):
             return False
         last = self._location_requested.get(device_id)
         if last is None:
@@ -472,12 +485,16 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             raise UpdateFailed(str(err)) from err
         self._auth_failures = 0
 
+        devices = drop_duplicate_stf(devices, self._states)
         new_ids = self._merge_device_list(devices)
+        for device in devices:
+            self._states[device.device_id].source = SOURCE_STF
         registry = dr.async_get(self.hass)
         now = datetime.now(timezone.utc)
+        new_ids += await self._async_poll_smartthings(registry, now)
 
         for device_id, state in self._states.items():
-            if not state.served:
+            if not state.served or state.source == SOURCE_SMARTTHINGS:
                 continue
             device_entry = self._registry_device(registry, device_id)
             if device_entry is not None and device_entry.disabled:
@@ -510,6 +527,83 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                 new_ids,
             )
         return dict(self._states)
+
+    def _from_smartthings(self, device_id: str) -> bool:
+        """Whether the device's data comes from the SmartThings API.
+
+        A tag first seen there is keyed by its SmartThings ID and never
+        served by STF (see ``drop_duplicate_stf``).
+        """
+        state = self._states.get(device_id)
+        return state is not None and (
+            state.source == SOURCE_SMARTTHINGS or state.device.st_device_id == device_id
+        )
+
+    def _st_language(self) -> str:
+        language = getattr(self.hass.config, "language", None) or "en"
+        country = getattr(self.hass.config, "country", None)
+        return f"{language}-{country}" if country and "-" not in language else language
+
+    async def _async_poll_smartthings(
+        self, registry: dr.DeviceRegistry, now: datetime
+    ) -> list[str]:
+        """Serve the tags STF did not return from the SmartThings API.
+
+        Samsung Account entries only. Never raises: a SmartThings failure
+        keeps the last values and is logged once, so it cannot fail the STF
+        poll or ask for a new sign-in. Returns the IDs of new devices.
+        """
+        grant = self._account
+        if grant is None:
+            return []
+        new_ids: list[str] = []
+        try:
+            if self._st is None:
+                self._st = StSource(
+                    StApiClient(create_session({}), grant, language=self._st_language())
+                )
+            tags = await self._st.tags(now)
+            disabled = {
+                device_id
+                for device_id in self._states
+                if (entry := self._registry_device(registry, device_id)) is not None
+                and entry.disabled
+            }
+            served, new = assign_smartthings(self._states, tags, disabled)
+            for tag in new:
+                self._states[tag.device_id] = DeviceState(
+                    device=device_from_tag(tag, grant.user_id),
+                    source=SOURCE_SMARTTHINGS,
+                )
+                served[tag.device_id] = tag.device_id
+                new_ids.append(tag.device_id)
+            for device_id, st_id in served.items():
+                state = self._states[device_id]
+                if device_id == st_id:
+                    # Only the API knows it: follow renames there.
+                    state.device = device_from_tag(tags[st_id], grant.user_id)
+                state.served = True
+                state.source = SOURCE_SMARTTHINGS
+            geos = await self._st.locations(list(dict.fromkeys(served.values())), now)
+            for device_id, st_id in served.items():
+                if (geo := geos.get(st_id)) is None:
+                    continue
+                state = self._states[device_id]
+                state.raw["st_geolocation"] = geo.raw
+                self._merge_report(state, report_from_geo(geo))
+            self._st_unexpected = None
+        except Exception as err:  # noqa: BLE001 - must never fail the STF poll
+            text = f"{type(err).__name__}: {err}"
+            if text != self._st_unexpected:
+                self._st_unexpected = text
+                _LOGGER.warning("SmartThings API part failed: %s", text, exc_info=True)
+        if self._st is not None and (event := self._st.take_log_event()) is not None:
+            level, text = event
+            if level == "warning":
+                _LOGGER.warning("SmartThings API: %s", text)
+            else:
+                _LOGGER.info(text)
+        return new_ids
 
     def _registry_device(
         self, registry: dr.DeviceRegistry, device_id: str
@@ -552,7 +646,8 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         registry = dr.async_get(self.hass)
         missing = []
         for device_id, state in self._states.items():
-            if state.served:
+            if state.served or self._from_smartthings(device_id):
+                # A SmartThings tag's absence says nothing about the session.
                 continue
             entry = self._registry_device(registry, device_id)
             if entry is not None and entry.disabled:
@@ -647,6 +742,11 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         if state is None or not state.served:
             raise HomeAssistantError(
                 f"SmartThings Find is not serving device {device_id}"
+            )
+        if self._from_smartthings(device_id):
+            raise HomeAssistantError(
+                f"{state.device.name} comes from the SmartThings API; "
+                "this action is not available for it yet"
             )
         return state
 
@@ -816,6 +916,8 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         state = self._states.get(device_id)
         if state is None:
             return True
+        if self._from_smartthings(device_id):
+            return False
         return parse_menu(state.raw.get("snapshot")).get(feature, True)
 
     def is_served(self, device_id: str) -> bool:
@@ -838,6 +940,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             "degraded_reported": self._degraded_reported,
             "last_request": self._last_request.isoformat(),
             "device_lists": self._device_lists,
+            "smartthings": self._smartthings_diagnostics(),
             "devices": {
                 device_id: {
                     "name": state.device.name,
@@ -865,4 +968,42 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                 }
                 for device_id, state in self._states.items()
             },
+        }
+
+    def _smartthings_diagnostics(self) -> dict[str, Any] | None:
+        """Counts and states only: no IDs, names or positions."""
+        if self._account is None:
+            return None
+        source = self._st
+        if source is None:
+            return {"started": False}
+        tags = source.cached_tags
+        linked = {
+            state.device.st_device_id
+            for device_id, state in self._states.items()
+            if state.device.st_device_id and state.device.st_device_id != device_id
+        }
+        codes: dict[str, int] = {}
+        for code in source.result_codes.values():
+            codes[code] = codes.get(code, 0) + 1
+        return {
+            "started": True,
+            "tags": len(tags),
+            "linked": len(linked & set(tags)),
+            "smartthings_only": len(set(tags) - linked),
+            "served_by_smartthings": sum(
+                1
+                for state in self._states.values()
+                if state.served and state.source == SOURCE_SMARTTHINGS
+            ),
+            "encrypted": sum(1 for tag in tags.values() if tag.encrypted),
+            "app_found": source.app_found,
+            "result_codes": codes,
+            "last_error": source.last_error,
+            "unexpected_error": self._st_unexpected,
+            "list_age_s": (
+                round((datetime.now(timezone.utc) - source.listed_at).total_seconds())
+                if source.listed_at
+                else None
+            ),
         }

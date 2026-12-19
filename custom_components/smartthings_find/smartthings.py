@@ -498,6 +498,11 @@ class StSource:
         self.last_error = None
         self._logged_error = None
 
+    @property
+    def cached_tags(self) -> dict[str, StTag]:
+        """The last good tag list, without a request."""
+        return dict(self._tags)
+
     def take_log_event(self) -> tuple[str, str] | None:
         """``(level, text)`` to log once, or None."""
         event, self._event = self._event, None
