@@ -71,6 +71,30 @@ def smartthings_twins(states: Mapping[str, DeviceState]) -> set[str]:
     return {device_id for device_id in states if device_id in linked}
 
 
+def lost_stf_tags(
+    states: Mapping[str, DeviceState], attempts: Mapping[str, int], limit: int
+) -> list[str]:
+    """Tags STF used to serve that only the SmartThings API serves now.
+
+    A degraded STF session drops tags while still answering, and a new
+    session brings them back with all their actions; on accounts where
+    Samsung moved the tags out of STF for good, it never does. So a new
+    session is worth trying for these tags, but only ``limit`` times each
+    (``attempts`` counts the sessions already signed in for each one).
+    """
+    twins = smartthings_twins(states)
+    return [
+        device_id
+        for device_id, state in states.items()
+        if state.served
+        and state.source == SOURCE_SMARTTHINGS
+        and state.device.st_device_id
+        and state.device.st_device_id != device_id
+        and device_id not in twins
+        and attempts.get(device_id, 0) < limit
+    ]
+
+
 def merged_device(old: StfDevice, new: StfDevice) -> StfDevice:
     """``new`` from STF, keeping the known SmartThings link if it lacks one."""
     if new.st_device_id is None and old.st_device_id is not None:

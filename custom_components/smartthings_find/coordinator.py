@@ -79,6 +79,7 @@ from .const import (
     SESSION_RENEW_MIN_INTERVAL,
     SETUP_AUTH_RETRY_DELAYS,
     SIGNAL_NEW_DEVICES,
+    STF_TAG_RENEW_ATTEMPTS,
 )
 from .models import (
     SOURCE_SMARTTHINGS,
@@ -90,6 +91,7 @@ from .models import (
     device_from_store,
     device_from_tag,
     drop_duplicate_stf,
+    lost_stf_tags,
     merged_device,
     smartthings_twins,
     state_from_store,
@@ -197,6 +199,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         # SmartThings API (Samsung Account entries only), created on first use.
         self._st: StSource | None = None
         self._st_unexpected: str | None = None
+        # New sessions signed in for each tag STF stopped returning (memory only).
+        self._stf_tag_renewals: dict[str, int] = {}
+        self._stf_tag_given_up: set[str] = set()
 
     # ------------------------------------------------------------------
     # Setup and teardown
@@ -657,6 +662,11 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         cookie, a new cookie is requested. Devices disabled in Home Assistant
         are ignored; a device really removed from the account can be deleted
         from Home Assistant, which also forgets it here.
+
+        A tag STF stopped returning but the SmartThings API still serves is
+        shown from the API meanwhile; a new session is still tried for it,
+        up to ``STF_TAG_RENEW_ATTEMPTS`` times, since a degraded session is
+        one cause and a new session brings the tag back with its actions.
         """
         registry = dr.async_get(self.hass)
         missing = []
@@ -669,12 +679,40 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                 continue
             missing.append(state.device.name)
 
-        if not missing:
+        lost: list[str] = []
+        if self._account is not None:
+            # A tag back on STF (or gone) starts over.
+            self._stf_tag_renewals = {
+                device_id: count
+                for device_id, count in self._stf_tag_renewals.items()
+                if (state := self._states.get(device_id)) is not None
+                and state.source == SOURCE_SMARTTHINGS
+            }
+            self._stf_tag_given_up &= set(self._stf_tag_renewals)
+            for device_id, count in self._stf_tag_renewals.items():
+                if count >= STF_TAG_RENEW_ATTEMPTS and device_id not in self._stf_tag_given_up:
+                    self._stf_tag_given_up.add(device_id)
+                    _LOGGER.info(
+                        "SmartThings Find did not return %s after %s new sessions; "
+                        "it stays shown from the SmartThings API, without actions",
+                        self._states[device_id].device.name,
+                        count,
+                    )
+            lost = lost_stf_tags(
+                self._states, self._stf_tag_renewals, STF_TAG_RENEW_ATTEMPTS
+            )
+
+        if not missing and not lost:
             self._degraded_reported = False
             self._degraded_renewal = None
             return
         if self._account is not None:
-            await self._async_renew_degraded(missing)
+            names = missing + [self._states[device_id].device.name for device_id in lost]
+            if await self._async_renew_degraded(names):
+                for device_id in lost:
+                    self._stf_tag_renewals[device_id] = (
+                        self._stf_tag_renewals.get(device_id, 0) + 1
+                    )
             return
         if self._degraded_reported:
             return
@@ -686,13 +724,14 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         )
         self.config_entry.async_start_reauth(self.hass)
 
-    async def _async_renew_degraded(self, missing: list[str]) -> None:
+    async def _async_renew_degraded(self, missing: list[str]) -> bool:
+        """Sign in a new session (throttled); True when one was signed in."""
         now = datetime.now(timezone.utc)
         if (
             self._degraded_renewal is not None
             and (now - self._degraded_renewal).total_seconds() < DEGRADED_RENEW_INTERVAL
         ):
-            return
+            return False
         self._degraded_renewal = now
         _LOGGER.warning(
             "SmartThings Find no longer returns %s for this session; "
@@ -708,11 +747,12 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             ) from err
         except StfError as err:
             _LOGGER.warning("Could not sign in a new SmartThings Find session: %s", err)
-            return
+            return False
         # The devices come back with the next update.
         self.config_entry.async_create_background_task(
             self.hass, self.async_request_refresh(), f"{DOMAIN} refresh after renewal"
         )
+        return True
 
     @staticmethod
     def _merge_report(
@@ -1022,6 +1062,12 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             "result_codes": codes,
             "last_error": source.last_error,
             "unexpected_error": self._st_unexpected,
+            "stf_tags_retrying": sum(
+                1
+                for device_id, count in self._stf_tag_renewals.items()
+                if count < STF_TAG_RENEW_ATTEMPTS
+            ),
+            "stf_tags_given_up": len(self._stf_tag_given_up),
             "list_age_s": (
                 round((datetime.now(timezone.utc) - source.listed_at).total_seconds())
                 if source.listed_at

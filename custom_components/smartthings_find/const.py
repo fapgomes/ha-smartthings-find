@@ -52,6 +52,9 @@ AUTH_FAILURES_BEFORE_REAUTH: Final = 3
 # between two attempts to recover devices a session stopped returning.
 SESSION_RENEW_MIN_INTERVAL: Final = 60
 DEGRADED_RENEW_INTERVAL: Final = 1800
+# New sessions tried for a tag STF stopped returning while the SmartThings
+# API still serves it, before it is left to the API.
+STF_TAG_RENEW_ATTEMPTS: Final = 3
 
 # Delays (seconds) between chkLogin.do attempts while setting up.
 SETUP_AUTH_RETRY_DELAYS: Final[tuple[int, ...]] = (2, 5, 15)

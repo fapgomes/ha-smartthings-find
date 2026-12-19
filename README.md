@@ -191,7 +191,10 @@ The tracker also has a `location_type` attribute: `basic` for a fresh fix,
 - **SmartTags from the SmartThings API** (see
   [Samsung Account](#samsung-account-recommended)) show the position Samsung
   last received from any nearby Galaxy device; their buttons and *Automatic
-  location update* are unavailable.
+  location update* are unavailable. When the website stops returning a tag it
+  used to return, the tag is shown from the SmartThings API meanwhile, and
+  Home Assistant also tries up to three new sessions (30 minutes apart) to get
+  it back from the website with its actions.
 - **SmartTags cannot be stopped remotely.** Samsung does not offer it, so
   *Stop ring* is unavailable for tags: they stop on their own after a while,
   or when you press the tag's button. The same applies to any button whose
@@ -238,8 +241,10 @@ again. The entities may then get different IDs.
 - **Devices that disappear:** Samsung sometimes keeps accepting a session but
   stops returning some devices. The integration detects this and signs in a
   new session (Samsung Account, at most every 30 minutes) or asks for a new
-  cookie. A device you removed from your Samsung account on purpose can
-  be deleted from its device page in Home Assistant.
+  cookie. A SmartTag the SmartThings API still returns stays visible
+  meanwhile, and new sessions stop after three tries for it. A device you
+  removed from your Samsung account on purpose can be deleted from its device
+  page in Home Assistant.
 - **SmartTags missing:** if your tags show in the Samsung Find app but not on
   the SmartThings Find website, use the **Samsung Account** method
   (**Reconfigure**): it reads them from the SmartThings API. The `smartthings`

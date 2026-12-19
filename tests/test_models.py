@@ -269,3 +269,30 @@ def test_apply_geo_without_battery_time_keeps_the_battery() -> None:
     state = tag_state("st-1", "st-1")
     models.apply_geo(state, smartthings.StGeo("st-1", "200", None, None, {}, None))
     assert (state.battery, state.battery_at, state.location) == (None, None, None)
+
+
+def st_served(device_id: str, st_id: str | None) -> models.DeviceState:
+    state = tag_state(device_id, st_id, served=True)
+    state.source = models.SOURCE_SMARTTHINGS
+    return state
+
+
+def test_lost_stf_tags_are_linked_tags_served_by_smartthings() -> None:
+    states = {
+        "X": st_served("X", "S1"),  # STF used to serve it: candidate
+        "S2": st_served("S2", "S2"),  # only the API ever knew it
+        "Y": tag_state("Y", "S3", served=True),  # STF still serves it
+        "Z": tag_state("Z", "S4", served=False),  # served by nobody
+    }
+    assert models.lost_stf_tags(states, {}, 3) == ["X"]
+
+
+def test_lost_stf_tags_stop_after_the_limit() -> None:
+    states = {"X": st_served("X", "S1"), "W": st_served("W", "S5")}
+    assert models.lost_stf_tags(states, {"X": 3, "W": 2}, 3) == ["W"]
+
+
+def test_lost_stf_tags_leave_twins_out() -> None:
+    states = {"X": st_served("X", "S"), "S": st_served("S", "S")}
+    states["S"].device.st_device_id = "S"
+    assert models.lost_stf_tags(states, {}, 3) == ["X"]
