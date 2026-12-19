@@ -101,6 +101,14 @@ in again.
 > [samsung-re-find](https://github.com/charlesbel/samsung-re-find). How long
 > Samsung keeps the authorization valid is not known.
 
+On some accounts the SmartThings Find website no longer lists the SmartTags,
+which only appear in the Samsung Find app. With the Samsung Account, Home
+Assistant also reads the account's tags from the SmartThings API, as the app
+does, and shows the ones the website leaves out, with their last known
+position and battery. Tags shared with you are included. Those tags have no
+actions yet (ring, location request), and a tag with end-to-end encryption
+turned on may show no position. A cookie cannot reach that API.
+
 ### Browser Cookie header
 
 1. On a computer, open a **private browser window** and sign in to
@@ -180,6 +188,10 @@ The tracker also has a `location_type` attribute: `basic` for a fresh fix,
 - **Battery:** phones and watches report the real percentage when they answer
   a location request. Samsung's cached data and SmartTags only report steps
   (100, 50, 15 or 5 %).
+- **SmartTags from the SmartThings API** (see
+  [Samsung Account](#samsung-account-recommended)) show the position Samsung
+  last received from any nearby Galaxy device; their buttons and *Automatic
+  location update* are unavailable.
 - **SmartTags cannot be stopped remotely.** Samsung does not offer it, so
   *Stop ring* is unavailable for tags: they stop on their own after a while,
   or when you press the tag's button. The same applies to any button whose
@@ -228,6 +240,11 @@ again. The entities may then get different IDs.
   new session (Samsung Account, at most every 30 minutes) or asks for a new
   cookie. A device you removed from your Samsung account on purpose can
   be deleted from its device page in Home Assistant.
+- **SmartTags missing:** if your tags show in the Samsung Find app but not on
+  the SmartThings Find website, use the **Samsung Account** method
+  (**Reconfigure**): it reads them from the SmartThings API. The `smartthings`
+  section of the diagnostics shows how many tags the API returned, whether the
+  Find app was found on the account and the last error.
 - **Diagnostics:** on the integration page, ⋮ → **Download diagnostics**.
   They include the API responses, with the cookie, the account
   authorization, user IDs and coordinates redacted.
@@ -245,8 +262,8 @@ again. The entities may then get different IDs.
 python3 -m pytest tests
 ```
 
-The API client (`api.py`) and the Samsung Account sign-in (`account.py`) do
-not depend on Home Assistant. The tests run against a local server that
+The API client (`api.py`), the Samsung Account sign-in (`account.py`) and the
+SmartThings API client (`smartthings.py`) do not depend on Home Assistant. The tests run against a local server that
 simulates Samsung, with no account or cookie.
 `tools/extract_site_js.py` downloads the website's public JavaScript and
 lists the endpoints and operations it uses.
@@ -261,5 +278,8 @@ If this project is useful to you, consider buying me a coffee to help keep it go
 
 Rewritten from the work of
 [1bobby-git/HA-SmartThings-Find](https://github.com/1bobby-git/HA-SmartThings-Find).
+Reading SmartTags from the SmartThings API follows the approach of
+[PixelShober/HA-SmartThings-Find](https://github.com/PixelShober/HA-SmartThings-Find)
+(MIT).
 [MIT](LICENSE) license. Unofficial project, not affiliated with Samsung.
 SmartThings is a trademark of Samsung Electronics.
