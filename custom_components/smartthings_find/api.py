@@ -99,6 +99,8 @@ class StfDevice:
     model: str
     user_id: str | None
     raw: dict[str, Any] = field(repr=False)
+    # Tags only: the SmartThings device ID (``deviceUuid``).
+    st_device_id: str | None = None
 
     @property
     def is_tag(self) -> bool:
@@ -440,6 +442,7 @@ def _parse_device(raw: dict[str, Any]) -> StfDevice | None:
         model=str(raw.get("modelID") or ""),
         user_id=str(user_id) if user_id is not None else None,
         raw=raw,
+        st_device_id=str(raw.get("deviceUuid") or "").strip() or None,
     )
 
 

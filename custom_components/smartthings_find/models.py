@@ -39,6 +39,9 @@ def device_from_store(device_id: str, data: dict[str, Any]) -> StfDevice:
         model=str(data.get("model") or ""),
         user_id=data.get("user_id"),
         raw={},
+        st_device_id=(
+            data["st_device_id"] if isinstance(data.get("st_device_id"), str) else None
+        ),
     )
 
 
@@ -89,6 +92,7 @@ def state_to_store(state: DeviceState) -> dict[str, Any]:
         "type_code": device.type_code,
         "model": device.model,
         "user_id": device.user_id,
+        "st_device_id": device.st_device_id,
         "battery": state.battery,
         "battery_at": _to_json(state.battery_at),
         "auto_location": state.auto_location,

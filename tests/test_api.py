@@ -508,3 +508,13 @@ def test_lock_status_from_connection_check() -> None:
 
     assert not api.StfDevice("1", "T", "TAG", "", None, {}).has_lock
     assert api.StfDevice("2", "P", "PHONE DEVICE", "", None, {}).has_lock
+
+
+def test_parse_device_reads_device_uuid() -> None:
+    device = api._parse_device(
+        {"dvceID": "200", "deviceTypeCode": "TAG", "deviceUuid": " st-1 "}
+    )
+    assert device is not None
+    assert device.st_device_id == "st-1"
+    other = api._parse_device({"dvceID": "201", "deviceUuid": ""})
+    assert other is not None and other.st_device_id is None

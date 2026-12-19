@@ -123,3 +123,11 @@ def test_backoff_step_without_anchor_starts_fast() -> None:
         None,
         timedelta(seconds=240),
     )
+
+
+def test_st_device_id_survives_the_store() -> None:
+    device = api.StfDevice("200", "Tag", "TAG", "", "u1", {}, st_device_id="st-1")
+    data = models.state_to_store(models.DeviceState(device=device))
+    assert data["st_device_id"] == "st-1"
+    assert models.state_from_store("200", data).device.st_device_id == "st-1"
+    assert models.device_from_store("201", {}).st_device_id is None
