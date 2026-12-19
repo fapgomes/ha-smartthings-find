@@ -1,5 +1,37 @@
 # Changelog
 
+## 2.5.0 — 2026-12-19
+
+### Added
+
+- **SmartTags that the SmartThings Find website no longer lists (#5).** On
+  some accounts Samsung stopped returning the SmartTags in the website's
+  device list; they only show in the Samsung Find app. With the **Samsung
+  Account** sign-in, the integration now also reads the account's tags (your
+  own and those shared with you) from the SmartThings API, as the app does,
+  and shows the ones the website leaves out, with their last known position,
+  accuracy, time and battery. Tags the website does return keep working as
+  before, and keep the same device and history if they later move to the
+  SmartThings API. Tags read from the SmartThings API have no actions yet
+  (ring, location request), and a tag with end-to-end encryption turned on
+  may show no position. Browser Cookie header entries are unchanged: a cookie
+  cannot reach that API.
+- **Diagnostics:** a `smartthings` section with counts only (tags listed,
+  linked to the website's devices, served from the API, whether the Find app
+  was found on the account, result codes and the last error).
+
+### Changed
+
+- **Sign-in steps:** the README and the sign-in dialog describe the
+  `Failed to load resource: net::ERR_UNKNOWN_URL_SCHEME` Console message,
+  where the address is the link on the right, and how to copy it (#2).
+
+### Fixed
+
+- **Devices found after start-up get the right sensors.** A SmartTag that
+  appeared while Home Assistant was running got the network and lock sensors
+  meant for phones, tablets and watches.
+
 ## 2.4.2 — 2026-12-13
 
 ### Added
