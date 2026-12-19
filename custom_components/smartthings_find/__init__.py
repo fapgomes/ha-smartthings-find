@@ -41,13 +41,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: StfConfigEntry) -> bool:
 
     coordinator = StfCoordinator(hass, entry)
     await coordinator.async_setup()
+    # Before the first refresh: another entry starting at the same time
+    # checks it for the devices it is adding (``_registered_elsewhere``).
+    entry.runtime_data = coordinator
     try:
         await coordinator.async_config_entry_first_refresh()
     except Exception:
+        del entry.runtime_data
         await coordinator.async_shutdown()
         raise
 
-    entry.runtime_data = coordinator
     entry.async_on_unload(entry.add_update_listener(_async_reload))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True

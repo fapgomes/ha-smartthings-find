@@ -56,6 +56,11 @@ DEGRADED_RENEW_INTERVAL: Final = 1800
 # API still serves it, before it is left to the API.
 STF_TAG_RENEW_ATTEMPTS: Final = 3
 
+# With more than one entry: how long a device this entry no longer gets may
+# wait for the other entries to update (it may have moved to one of them)
+# before it counts as missing.
+MOVED_DEVICE_WAIT: Final = 1800
+
 # Delays (seconds) between chkLogin.do attempts while setting up.
 SETUP_AUTH_RETRY_DELAYS: Final[tuple[int, ...]] = (2, 5, 15)
 
@@ -67,6 +72,7 @@ LOCATION_RESULT_POLL_DELAYS: Final[tuple[int, ...]] = (3, 5, 7, 10, 10, 10)
 RING_MESSAGE: Final = "Home Assistant is ringing your device!"
 
 SIGNAL_NEW_DEVICES: Final = f"{DOMAIN}_new_devices_{{entry_id}}"
+SIGNAL_DEVICE_FORGOTTEN: Final = f"{DOMAIN}_device_forgotten_{{entry_id}}"
 
 REQUEST_PENDING: Final = "pending"
 REQUEST_OK: Final = "ok"

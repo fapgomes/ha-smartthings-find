@@ -10,7 +10,7 @@ from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import SIGNAL_NEW_DEVICES
+from .const import SIGNAL_DEVICE_FORGOTTEN, SIGNAL_NEW_DEVICES
 from .coordinator import DeviceState, StfConfigEntry, StfCoordinator
 
 
@@ -49,28 +49,24 @@ def async_setup_device_entities(
         for device_id in device_ids:
             if device_id in added:
                 continue
-            served = coordinator.is_served(device_id)
-            if not served and coordinator.owned_elsewhere(device_id):
-                continue
             added.add(device_id)
             entities.extend(factory(coordinator, device_id))
         if entities:
             async_add_entities(entities)
 
     @callback
-    def _add_served() -> None:
-        # A device served again may have been skipped while another entry
-        # had it; checked after every update, so no single event is missed.
-        _add(
-            device_id
-            for device_id in coordinator.device_ids()
-            if device_id not in added and coordinator.is_served(device_id)
-        )
+    def _forgotten(device_id: str) -> None:
+        # Its entities were deleted with it: add them again if it returns.
+        added.discard(device_id)
 
     _add(coordinator.device_ids())
-    entry.async_on_unload(coordinator.async_add_listener(_add_served))
     entry.async_on_unload(
         async_dispatcher_connect(
             hass, SIGNAL_NEW_DEVICES.format(entry_id=entry.entry_id), _add
+        )
+    )
+    entry.async_on_unload(
+        async_dispatcher_connect(
+            hass, SIGNAL_DEVICE_FORGOTTEN.format(entry_id=entry.entry_id), _forgotten
         )
     )

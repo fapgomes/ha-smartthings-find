@@ -6,10 +6,11 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+import itertools
 import logging
 from typing import Any, TypeVar
 
-from homeassistant.config_entries import ConfigEntry
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
@@ -68,6 +69,7 @@ from .const import (
     DEGRADED_RENEW_INTERVAL,
     DOMAIN,
     LOCATION_RESULT_POLL_DELAYS,
+    MOVED_DEVICE_WAIT,
     MIN_ACTIVE_INTERVAL,
     MIN_KEEPALIVE_INTERVAL,
     MIN_MOVEMENT_THRESHOLD,
@@ -79,6 +81,7 @@ from .const import (
     RING_MESSAGE,
     SESSION_RENEW_MIN_INTERVAL,
     SETUP_AUTH_RETRY_DELAYS,
+    SIGNAL_DEVICE_FORGOTTEN,
     SIGNAL_NEW_DEVICES,
     STF_TAG_RENEW_ATTEMPTS,
 )
@@ -101,6 +104,7 @@ from .models import (
 from .smartthings import (
     StClient as StApiClient,
     StSource,
+    StTag,
     accept_language,
     create_st_session,
 )
@@ -126,6 +130,28 @@ def _int_option(entry: ConfigEntry, key: str, default: int, minimum: int) -> int
 def tracker_unique_id(device_id: str) -> str:
     """Unique ID of a device's tracker entity (format kept from upstream)."""
     return f"{device_id}_tracker"
+
+
+# An entry in one of these states serves devices or may still start to.
+_MAY_SERVE_STATES = (
+    ConfigEntryState.LOADED,
+    ConfigEntryState.NOT_LOADED,
+    ConfigEntryState.SETUP_IN_PROGRESS,
+    ConfigEntryState.SETUP_RETRY,
+)
+
+# Numbers every successful device list of every entry, in order, so an entry
+# can tell whether another one has updated since a device went missing here.
+_device_list_numbers = itertools.count(1)
+
+
+def _ids(device_id: str, device: StfDevice) -> set[str]:
+    """Every ID a device is known by: its own and its SmartThings link.
+
+    A tag can be keyed by its STF ID in one entry and by its SmartThings ID
+    in another (see ``models.drop_duplicate_stf``).
+    """
+    return {device_id, device.st_device_id} - {None}
 
 
 class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
@@ -200,6 +226,19 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         self._degraded_reported = False
         self._last_renewal: datetime | None = None
         self._degraded_renewal: datetime | None = None
+        # Number of this entry's last successful device list.
+        self.device_list_number = 0
+        # Devices no longer served here, and since which device list and when.
+        self._missing_since: dict[str, tuple[int, datetime]] = {}
+        # Devices STF lists here whose entities another entry has: not
+        # tracked here until they are deleted from that entry.
+        self._held_elsewhere: set[str] = set()
+        # Every device STF's last device list had, also those left out as
+        # duplicates of a tag known by its SmartThings ID (``lists``).
+        self._stf_listed: set[str] = set()
+        # New devices not yet announced to the platforms: kept until an
+        # update succeeds, so a failed one does not lose them.
+        self._unannounced: list[str] = []
         self._location_tasks: dict[str, asyncio.Task[None]] = {}
         self._location_requested: dict[str, datetime] = {}
         # SmartThings API (Samsung Account entries only), created on first use.
@@ -250,6 +289,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                         ),
                         served=False,
                     )
+        # Never tracked here while another entry has its entities.
+        for device_id in [d for d in self._states if self._registered_elsewhere(d)]:
+            del self._states[device_id]
 
         account = self._account is not None
         candidates = [self._store.rotated_cookie(self._session_source)]
@@ -304,6 +346,10 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
 
     async def async_config_entry_first_refresh(self) -> None:
         await super().async_config_entry_first_refresh()
+        # Home Assistant only polls a coordinator that has listeners. Keep
+        # polling with no entities too, so a device another entry holds, or
+        # one added to the account later, is picked up at an update.
+        self.config_entry.async_on_unload(self.async_add_listener(lambda: None))
         # Only needed when polling is slower than the session's idle timeout.
         if self._keepalive_interval < self.update_interval.total_seconds():
             self.config_entry.async_on_unload(
@@ -498,28 +544,40 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         return data
 
     async def _async_poll(self) -> dict[str, DeviceState]:
+        number = 0
+
+        def ask(client: StfClient) -> Awaitable[tuple[list[StfDevice], dict[str, Any]]]:
+            # Numbered when sent, not when answered: a slow answer must not
+            # look newer than another entry's request made after this one.
+            nonlocal number
+            number = next(_device_list_numbers)
+            return client.get_device_list()
+
         try:
-            devices, self._device_lists = await self._request(
-                lambda client: client.get_device_list()
-            )
+            devices, self._device_lists = await self._request(ask)
         except StfAuthError as err:
             raise self._auth_failed(err) from err
         except StfError as err:
             raise UpdateFailed(str(err)) from err
         self._auth_failures = 0
+        self.device_list_number = number
 
+        self._stf_listed = {device.device_id for device in devices}
         if self._account is not None:
             # Cookie entries never read the SmartThings API: every STF device counts.
             devices = drop_duplicate_stf(devices, self._states)
-        new_ids = self._merge_device_list(devices)
+        self._unannounced.extend(self._merge_device_list(devices))
         for device in devices:
-            self._states[device.device_id].source = SOURCE_STF
+            # Not a device left to another entry (see _merge_device_list).
+            if (state := self._states.get(device.device_id)) is not None:
+                state.source = SOURCE_STF
         registry = dr.async_get(self.hass)
         now = datetime.now(timezone.utc)
 
         # STF first, so a slow SmartThings API cannot delay it. The loop only
-        # sees devices STF served in this poll.
-        for device_id, state in self._states.items():
+        # sees devices STF served in this poll. A copy: a device may be
+        # deleted while a snapshot is awaited.
+        for device_id, state in list(self._states.items()):
             if not state.served or state.source == SOURCE_SMARTTHINGS:
                 continue
             device_entry = self._registry_device(registry, device_id)
@@ -544,15 +602,29 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             state.raw["snapshot"] = snapshot
             self._merge_report(state, parse_response_report(snapshot))
 
-        new_ids += await self._async_poll_smartthings(registry, now)
+        await self._async_poll_smartthings(registry, now)
         await self._async_check_degraded()
-        await self._persist()
+        # Nothing below waits until the devices are announced, so two entries
+        # adding the same device (a tag shared with both accounts) cannot
+        # both pass this check: the one that announces first keeps it. A
+        # device announced late may have reached another entry first; it has
+        # no entities here, so it is left to that entry as if never seen.
+        for device_id in self._unannounced:
+            if device_id in self._states and self._registered_elsewhere(device_id):
+                del self._states[device_id]
+        new_ids = [
+            device_id
+            for device_id in dict.fromkeys(self._unannounced)
+            if device_id in self._states
+        ]
+        self._unannounced.clear()
         if new_ids:
             async_dispatcher_send(
                 self.hass,
                 SIGNAL_NEW_DEVICES.format(entry_id=self.config_entry.entry_id),
                 new_ids,
             )
+        await self._persist()
         return dict(self._states)
 
     def _from_smartthings(self, device_id: str) -> bool:
@@ -572,17 +644,18 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
 
     async def _async_poll_smartthings(
         self, registry: dr.DeviceRegistry, now: datetime
-    ) -> list[str]:
+    ) -> None:
         """Serve the tags STF did not return from the SmartThings API.
 
         Samsung Account entries only. Never raises: a SmartThings failure
         keeps the last values and is logged once, so it cannot fail the STF
-        poll or ask for a new sign-in. Returns the IDs of new devices.
+        poll or ask for a new sign-in. A new device is added to the ones to
+        announce at once, while the locations are still awaited, so another
+        entry does not take it for announced (``_registered_elsewhere``).
         """
         grant = self._account
         if grant is None:
-            return []
-        new_ids: list[str] = []
+            return
         try:
             if self._st is None:
                 self._st = StSource(
@@ -595,7 +668,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                         ),
                     )
                 )
-            tags = await self._st.tags(now)
+            tags = self._tags_not_elsewhere(await self._st.tags(now))
             disabled = {
                 device_id
                 for device_id in self._states
@@ -609,7 +682,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                     source=SOURCE_SMARTTHINGS,
                 )
                 served[tag.device_id] = tag.device_id
-                new_ids.append(tag.device_id)
+                self._unannounced.append(tag.device_id)
             for device_id, st_id in served.items():
                 state = self._states[device_id]
                 if device_id == st_id:
@@ -634,7 +707,27 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                 _LOGGER.warning("SmartThings API: %s", text)
             else:
                 _LOGGER.info(text)
-        return new_ids
+
+    def _tags_not_elsewhere(self, tags: dict[str, StTag]) -> dict[str, StTag]:
+        """The API's tags without those this entry may not add.
+
+        Those another entry has under the same ID (Home Assistant would
+        refuse their entities), and those this entry's STF list has but
+        leaves to another entry (``_held_elsewhere``). A tag the API lists
+        for several accounts (shared with them) is shown by each, as each
+        account lists it.
+        """
+        known = {
+            known_id
+            for device_id, state in self._states.items()
+            for known_id in _ids(device_id, state.device)
+        }
+        return {
+            st_id: tag
+            for st_id, tag in tags.items()
+            if st_id in known
+            or not (st_id in self._held_elsewhere or self._registered_elsewhere(st_id))
+        }
 
     def _registry_device(
         self, registry: dr.DeviceRegistry, device_id: str
@@ -650,14 +743,19 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         """Update served flags; return the ids of devices seen for the first time."""
         served = {device.device_id: device for device in devices}
         new_ids = []
+        held = set()
         for device_id, device in served.items():
             state = self._states.get(device_id)
-            if state is None:
-                self._states[device_id] = DeviceState(device=device)
-                new_ids.append(device_id)
-            else:
+            if state is not None:
                 state.device = merged_device(state.device, device)
                 state.served = True
+            elif self._registered_elsewhere(device_id):
+                # Both IDs: its SmartThings ID must not add it either.
+                held |= _ids(device_id, device)
+            else:
+                self._states[device_id] = DeviceState(device=device)
+                new_ids.append(device_id)
+        self._held_elsewhere = held
         for device_id, state in self._states.items():
             if device_id not in served:
                 state.served = False
@@ -678,20 +776,43 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         shown from the API meanwhile; a new session is still tried for it,
         up to ``STF_TAG_RENEW_ATTEMPTS`` times, since a degraded session is
         one cause and a new session brings the tag back with its actions.
+
+        With more than one entry, a device may have moved to another entry's
+        account: it is not missing while Samsung lists it for another entry,
+        and it waits until every other entry has updated since (at most
+        ``MOVED_DEVICE_WAIT``), because one that has not may still get it.
         """
         registry = dr.async_get(self.hass)
+        now = datetime.now(timezone.utc)
         missing = []
+        waiting = []
+        # Devices STF no longer returns here and no other entry's account lists.
+        gone: set[str] = set()
+
+        def counts_as_missing(device_id: str) -> bool:
+            if self.served_elsewhere(device_id):
+                return False
+            gone.add(device_id)
+            since = self._missing_since.get(device_id)
+            if since is None:
+                # Numbered now, also when a snapshot rather than the list
+                # showed it gone: only device lists asked for later count.
+                since = (next(_device_list_numbers), now)
+                self._missing_since[device_id] = since
+            if self._other_entry_may_serve(since, now):
+                waiting.append(self._states[device_id].device.name)
+                return False
+            return True
+
         for device_id, state in self._states.items():
+            # A SmartThings tag's absence says nothing about the session.
             if state.served or self._from_smartthings(device_id):
-                # A SmartThings tag's absence says nothing about the session.
                 continue
             entry = self._registry_device(registry, device_id)
             if entry is not None and entry.disabled:
                 continue
-            if self.owned_elsewhere(device_id):
-                # Moved to another account that is set up too: not missing.
-                continue
-            missing.append(state.device.name)
+            if counts_as_missing(device_id):
+                missing.append(state.device.name)
 
         lost: list[str] = []
         if self._account is not None:
@@ -712,13 +833,29 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                         self._states[device_id].device.name,
                         count,
                     )
-            lost = lost_stf_tags(
-                self._states, self._stf_tag_renewals, STF_TAG_RENEW_ATTEMPTS
-            )
+            # A tag may have moved to another entry's account, while this
+            # API's tag list, fetched less often, still has it.
+            lost = [
+                device_id
+                for device_id in lost_stf_tags(
+                    self._states, self._stf_tag_renewals, STF_TAG_RENEW_ATTEMPTS
+                )
+                if counts_as_missing(device_id)
+            ]
+        for device_id in self._missing_since.keys() - gone:
+            del self._missing_since[device_id]
 
+        if waiting:
+            _LOGGER.debug(
+                "Not counting %s as missing yet: another entry has not updated",
+                ", ".join(sorted(waiting)),
+            )
         if not missing and not lost:
-            self._degraded_reported = False
-            self._degraded_renewal = None
+            if not waiting:
+                # Every device is back: the session is fine again. A device
+                # still waiting for another entry may yet count as missing.
+                self._degraded_reported = False
+                self._degraded_renewal = None
             return
         if self._account is not None:
             names = missing + [self._states[device_id].device.name for device_id in lost]
@@ -995,31 +1132,111 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             return False
         return parse_menu(state.raw.get("snapshot")).get(feature, True)
 
-    @callback
-    def owned_elsewhere(self, device_id: str) -> bool:
-        """Whether another entry has this device's entities.
+    # A device keeps its Samsung id when it moves to another account, so two
+    # entries' accounts can list the same device. Its entities stay with the
+    # entry that has them until it is deleted there; the other entry only
+    # notes that Samsung lists it (``lists``). A tag shared with several
+    # accounts is shown by each entry as its account lists it (by its
+    # SmartThings ID when only the SmartThings API returns it).
 
-        A device keeps its Samsung id when it moves to another account. Its
-        old entry still knows it, and Home Assistant gives a registered entity
-        to any entry that adds it while it is not in use, so an entry that no
-        longer gets the device from Samsung leaves it to the entry that does.
+    def _other_entries(self) -> list[ConfigEntry]:
+        return [
+            entry
+            for entry in self.hass.config_entries.async_entries(
+                DOMAIN, include_ignore=False, include_disabled=False
+            )
+            if entry.entry_id != self.config_entry.entry_id
+        ]
+
+    def _other_coordinators(self) -> list[StfCoordinator]:
+        """The other set-up entries' coordinators.
+
+        Home Assistant deletes ``runtime_data`` when an entry unloads, so an
+        entry that has a coordinator there is set up.
+        """
+        return [
+            other
+            for entry in self._other_entries()
+            if isinstance(other := getattr(entry, "runtime_data", None), StfCoordinator)
+        ]
+
+    @callback
+    def served_elsewhere(self, device_id: str) -> bool:
+        """Whether Samsung lists this device for another set-up entry now."""
+        return any(other.lists(device_id) for other in self._other_coordinators())
+
+    def _other_entry_may_serve(
+        self, since: tuple[int, datetime], now: datetime
+    ) -> bool:
+        """Whether another entry may still get a device missing ``since``.
+
+        True while one that serves devices, or may still start to, has not
+        updated since the device went missing here: for at most
+        ``MOVED_DEVICE_WAIT``, or two of its update intervals if longer. One
+        that needs a new sign-in will not update, so it is not waited for.
+        """
+        number, at = since
+        waited = (now - at).total_seconds()
+        for entry in self._other_entries():
+            if entry.state not in _MAY_SERVE_STATES:
+                continue
+            other = getattr(entry, "runtime_data", None)
+            if not isinstance(other, StfCoordinator):
+                limit = MOVED_DEVICE_WAIT
+            elif other.device_list_number >= number or other.reauth_required:
+                # Updated since, or signed out until the user signs in again.
+                continue
+            else:
+                interval = other.update_interval
+                limit = max(
+                    MOVED_DEVICE_WAIT,
+                    2 * interval.total_seconds() if interval else 0,
+                )
+            if waited < limit:
+                return True
+        return False
+
+    def _registered_elsewhere(self, device_id: str) -> bool:
+        """Whether another entry has, or is adding, this device's entities.
+
+        They stay there until the device is deleted from that entry, which
+        is what the README tells the user to do after moving a device. Home
+        Assistant would also refuse them while that entry uses them ("does
+        not generate unique IDs"). An entry that announced the device is
+        adding them, before the registry has them.
         """
         registry = er.async_get(self.hass)
         entity_id = registry.async_get_entity_id(
             Platform.DEVICE_TRACKER, DOMAIN, tracker_unique_id(device_id)
         )
         registered = registry.async_get(entity_id) if entity_id else None
-        return (
-            registered is not None
-            and registered.config_entry_id != self.config_entry.entry_id
+        if registered is not None:
+            return registered.config_entry_id != self.config_entry.entry_id
+        return any(
+            device_id in other._states and device_id not in other._unannounced
+            for other in self._other_coordinators()
         )
 
     def is_served(self, device_id: str) -> bool:
         state = self._states.get(device_id)
         return state is not None and state.served
 
+    def lists(self, device_id: str) -> bool:
+        """Whether Samsung lists the device here, tracked here or not.
+
+        From STF's whole device list: a tag this entry already shows from
+        the SmartThings API (shared with this account before it moved here)
+        is left out of the devices, but its account lists it.
+        """
+        return device_id in self._stf_listed or self.is_served(device_id)
+
     async def async_forget_device(self, device_id: str) -> None:
         self._states.pop(device_id, None)
+        async_dispatcher_send(
+            self.hass,
+            SIGNAL_DEVICE_FORGOTTEN.format(entry_id=self.config_entry.entry_id),
+            device_id,
+        )
         await self._persist()
 
     def diagnostics(self) -> dict[str, Any]:

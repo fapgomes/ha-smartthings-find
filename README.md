@@ -254,7 +254,10 @@ again. The entities may then get different IDs.
 - **Devices that disappear:** Samsung sometimes keeps accepting a session but
   stops returning some devices. The integration detects this and signs in a
   new session (Samsung Account, at most every 30 minutes) or asks for a new
-  cookie. A SmartTag the SmartThings API still returns stays visible
+  cookie. With more than one entry, it first waits until the other entries
+  have updated, since the device may have moved to one of their accounts (at
+  most 30 minutes, or two update intervals of an entry that updates less
+  often). A SmartTag the SmartThings API still returns stays visible
   meanwhile, and new sessions stop after three tries for it. A device you
   removed from your Samsung account on purpose can be deleted from its device
   page in Home Assistant.
@@ -270,8 +273,23 @@ again. The entities may then get different IDs.
 - **"This is a different Samsung account":** an entry only accepts a sign-in
   from its own account. To add another account, use **Add hub** instead.
 - **A device that moved to another Samsung account:** its old entry keeps it
-  as unavailable. Delete it from that entry's device page, and it appears
-  under the account it belongs to now after that entry reloads.
+  as unavailable, and does not ask for a new sign-in because of it while
+  the other account's entry gets it. Delete it from the old entry's device
+  page, and it appears under the account it belongs to now at that entry's
+  next update. A SmartTag that the other account gets only from the
+  SmartThings API appears there at once, as its own device, and the old
+  entry signs in a new session (or asks for a new cookie) until the tag is
+  deleted there: that API also lists tags only shared with an account, so
+  it cannot show a move. While the old account's SmartThings API still
+  returns the tag (for up to 30 minutes after the move, or as long as the
+  tag is shared with it), the old entry keeps it updated and it cannot be
+  deleted there yet.
+- **A SmartTag shared between your accounts:** each account's entry shows
+  it as that account lists it, as the Samsung Find app does, so it can
+  appear twice: once from SmartThings Find in the owner's entry, and once
+  from the SmartThings API in the other. When both accounts get it only
+  from the SmartThings API, it appears once, in the entry that found it
+  first.
 - **Diagnostics:** on the integration page, ⋮ → **Download diagnostics**.
   They include the API responses, with the cookie, the account
   authorization, user IDs and coordinates redacted.
