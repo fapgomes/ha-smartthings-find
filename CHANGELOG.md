@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.5.1 — 2026-12-19
+
+### Changed
+
+- **A tag the website stops returning still gets a few new sessions.**
+  With the Samsung Account sign-in, a SmartTag the SmartThings Find website
+  used to return, but that only the SmartThings API returns now, is shown
+  from the API meanwhile, as in 2.5.0. A degraded website session is one
+  cause, and a new session brings the tag back with its actions (ring,
+  location request), so Home Assistant now still signs in a new session for
+  it, at most every 30 minutes and up to three times per tag. If the tag
+  comes back, it has all its actions again; if not, which is what happens on
+  accounts where Samsung moved the tags out of the website for good (#5),
+  the log says so once and the tag stays on the SmartThings API. The count
+  starts over after a restart. Diagnostics show how many tags are still
+  being retried and how many were left to the API.
+
 ## 2.5.0 — 2026-12-19
 
 ### Added
