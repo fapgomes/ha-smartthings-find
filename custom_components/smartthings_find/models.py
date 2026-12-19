@@ -57,6 +57,29 @@ def _smartthings_id(device_id: str, state: DeviceState) -> str:
     return state.device.st_device_id or device_id
 
 
+def smartthings_twins(states: Mapping[str, DeviceState]) -> set[str]:
+    """IDs of devices that duplicate a tag already linked under its STF ID.
+
+    Such a device (keyed by a SmartThings ID that an STF-keyed device now
+    carries as its link) appears when an API-only tag was created before
+    STF returned the tag with its link, for instance right after an
+    upgrade. The STF-keyed device wins; the twin is left alone.
+    """
+    linked = {
+        state.device.st_device_id
+        for device_id, state in states.items()
+        if state.device.st_device_id and state.device.st_device_id != device_id
+    }
+    return {device_id for device_id in states if device_id in linked}
+
+
+def merged_device(old: StfDevice, new: StfDevice) -> StfDevice:
+    """``new`` from STF, keeping the known SmartThings link if it lacks one."""
+    if new.st_device_id is None and old.st_device_id is not None:
+        new.st_device_id = old.st_device_id
+    return new
+
+
 def drop_duplicate_stf(
     devices: list[StfDevice], states: Mapping[str, DeviceState]
 ) -> list[StfDevice]:
@@ -64,7 +87,9 @@ def drop_duplicate_stf(
 
     A tag first seen through the SmartThings API is keyed by its SmartThings
     ID; when STF starts returning it (with that ID as ``deviceUuid``), the
-    existing device keeps it instead of a second one appearing.
+    existing device keeps it instead of a second one appearing. A device
+    already known under its STF ID is always kept (see
+    :func:`smartthings_twins`).
     """
     known = {
         _smartthings_id(device_id, state): device_id
@@ -74,6 +99,7 @@ def drop_duplicate_stf(
         device
         for device in devices
         if not device.st_device_id
+        or device.device_id in states
         or known.get(device.st_device_id, device.device_id) == device.device_id
     ]
 
@@ -92,10 +118,16 @@ def assign_smartthings(
     """
     served: dict[str, str] = {}
     known: set[str] = set(states)
+    twins = smartthings_twins(states)
     for device_id, state in states.items():
         st_id = _smartthings_id(device_id, state)
         known.add(st_id)
-        if not state.served and st_id in tags and device_id not in disabled:
+        if (
+            not state.served
+            and st_id in tags
+            and device_id not in disabled
+            and device_id not in twins
+        ):
             served[device_id] = st_id
     new = [tag for st_id, tag in tags.items() if st_id not in known]
     return served, new

@@ -89,7 +89,9 @@ from .models import (
     device_from_store,
     device_from_tag,
     drop_duplicate_stf,
+    merged_device,
     report_from_geo,
+    smartthings_twins,
     state_from_store,
     state_to_store,
 )
@@ -485,7 +487,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             raise UpdateFailed(str(err)) from err
         self._auth_failures = 0
 
-        devices = drop_duplicate_stf(devices, self._states)
+        if self._account is not None:
+            # Cookie entries never read the SmartThings API: every STF device counts.
+            devices = drop_duplicate_stf(devices, self._states)
         new_ids = self._merge_device_list(devices)
         for device in devices:
             self._states[device.device_id].source = SOURCE_STF
@@ -532,11 +536,15 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         """Whether the device's data comes from the SmartThings API.
 
         A tag first seen there is keyed by its SmartThings ID and never
-        served by STF (see ``drop_duplicate_stf``).
+        served by STF (see ``drop_duplicate_stf``); a twin of a linked STF
+        tag (see ``smartthings_twins``) is left alone and never counts as
+        missing.
         """
         state = self._states.get(device_id)
         return state is not None and (
-            state.source == SOURCE_SMARTTHINGS or state.device.st_device_id == device_id
+            state.source == SOURCE_SMARTTHINGS
+            or state.device.st_device_id == device_id
+            or device_id in smartthings_twins(self._states)
         )
 
     def _st_language(self) -> str:
@@ -597,7 +605,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             if text != self._st_unexpected:
                 self._st_unexpected = text
                 _LOGGER.warning("SmartThings API part failed: %s", text, exc_info=True)
-        if self._st is not None and (event := self._st.take_log_event()) is not None:
+        while self._st is not None and (event := self._st.take_log_event()) is not None:
             level, text = event
             if level == "warning":
                 _LOGGER.warning("SmartThings API: %s", text)
@@ -625,7 +633,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                 self._states[device_id] = DeviceState(device=device)
                 new_ids.append(device_id)
             else:
-                state.device = device
+                state.device = merged_device(state.device, device)
                 state.served = True
         for device_id, state in self._states.items():
             if device_id not in served:

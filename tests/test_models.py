@@ -218,3 +218,34 @@ def test_device_from_tag_and_report_from_geo() -> None:
 def test_device_state_defaults_to_stf_source() -> None:
     assert tag_state("200", None).source == models.SOURCE_STF
     assert models.SOURCE_SMARTTHINGS == "smartthings"
+
+
+def test_drop_duplicate_stf_keeps_a_known_stf_tag_over_its_api_twin() -> None:
+    # Upgrade gap: the STF tag "X" had no recorded link when the API-only
+    # twin "S" was created; STF returning it again must keep "X".
+    states = {"X": tag_state("X", None, served=False), "S": tag_state("S", "S")}
+    devices = [stf_tag("X", "S")]
+    assert models.drop_duplicate_stf(devices, states) == devices
+
+
+def test_assign_smartthings_leaves_the_twin_of_a_linked_tag() -> None:
+    states = {"X": tag_state("X", "S", served=True), "S": tag_state("S", "S", served=False)}
+    served, new = models.assign_smartthings(states, {"S": st_tag("S")}, set())
+    assert served == {}
+    assert new == []
+    assert models.smartthings_twins(states) == {"S"}
+
+
+def test_twin_restored_from_the_registry_is_recognised() -> None:
+    restored = models.DeviceState(device=models.device_from_store("S", {}), served=False)
+    states = {"X": tag_state("X", "S", served=False), "S": restored}
+    served, _new = models.assign_smartthings(states, {"S": st_tag("S")}, set())
+    assert served == {"X": "S"}
+    assert models.smartthings_twins(states) == {"S"}
+
+
+def test_merged_device_keeps_the_link() -> None:
+    old = stf_tag("X", "S")
+    new = stf_tag("X", None)
+    assert models.merged_device(old, new).st_device_id == "S"
+    assert models.merged_device(old, stf_tag("X", "T")).st_device_id == "T"

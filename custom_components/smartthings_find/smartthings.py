@@ -26,6 +26,7 @@ try:
     from . import account as _account
     from .account import AccountGrant
     from .api import (
+        StfAuthError,
         StfConnectionError,
         StfError,
         StfLocation,
@@ -35,6 +36,7 @@ except ImportError:  # tests import the module on its own
     import account as _account  # type: ignore[no-redef]
     from account import AccountGrant  # type: ignore[no-redef]
     from api import (  # type: ignore[no-redef]
+        StfAuthError,
         StfConnectionError,
         StfError,
         StfLocation,
@@ -67,6 +69,12 @@ DEVICE_LIST_QUERY = {
 TOKEN_MARGIN = timedelta(minutes=10)
 DEFAULT_TOKEN_LIFETIME = 3600
 LIST_INTERVAL = timedelta(minutes=30)
+# After a failure an operation waits this long; after a refused token or
+# sign-in, the whole SmartThings part does (the master token also renews
+# the STF session, so it is not spent on retries).
+RETRY_INTERVAL = LIST_INTERVAL
+REFUSED_BACKOFF = timedelta(hours=6)
+MAX_PAGES = 20
 RECOVERED = "SmartThings API works again"
 
 TAG_OCF_TYPE = "x.com.st.d.tag"
@@ -411,8 +419,10 @@ class StClient:
     async def _pages(self, url: URL, step: str) -> list[Any]:
         """Every item of a paged list; next pages only on the same server."""
         items: list[Any] = []
+        seen: set[URL] = set()
         next_url: URL | None = url
-        while next_url is not None:
+        while next_url is not None and next_url not in seen and len(seen) < MAX_PAGES:
+            seen.add(next_url)
             data = await self._call("GET", next_url, step)
             page = data.get("items")
             if isinstance(page, list):
@@ -466,11 +476,22 @@ class StClient:
         return parse_geolocations(data)
 
 
+@dataclass(slots=True)
+class _Operation:
+    """Error and retry state of one kind of SmartThings request."""
+
+    error: str | None = None
+    retry_at: datetime | None = None
+
+
 class StSource:
     """The SmartThings side of one entry: cached tag list, app and errors.
 
-    Never raises :class:`StfError`: a failure is recorded, the last good tag
-    list is kept and :meth:`take_log_event` tells the caller what to log.
+    Never raises :class:`StfError`: a failure is recorded per operation
+    (tag list, Find app lookup, locations), the last good tag list is kept,
+    the operation waits before trying again, and :meth:`take_log_event`
+    tells the caller what to log: a warning once per new error, and an info
+    line when the operation that failed works again.
     """
 
     def __init__(self, client: StClient, *, list_interval: timedelta = LIST_INTERVAL) -> None:
@@ -479,24 +500,16 @@ class StSource:
         self._tags: dict[str, StTag] = {}
         self.listed_at: datetime | None = None
         self._app_id: str | None = None
-        self._app_checked_at: datetime | None = None
         self.app_found: bool | None = None
         self.result_codes: dict[str, str] = {}
-        self.last_error: str | None = None
-        self._logged_error: str | None = None
-        self._event: tuple[str, str] | None = None
+        self._ops = {name: _Operation() for name in ("list", "app", "locations")}
+        self._refused_until: datetime | None = None
+        self._events: list[tuple[str, str]] = []
 
-    def _failed(self, text: str) -> None:
-        self.last_error = text
-        if text != self._logged_error:
-            self._logged_error = text
-            self._event = ("warning", text)
-
-    def _succeeded(self) -> None:
-        if self.last_error is not None:
-            self._event = ("info", RECOVERED)
-        self.last_error = None
-        self._logged_error = None
+    @property
+    def last_error(self) -> str | None:
+        errors = [op.error for op in self._ops.values() if op.error]
+        return "; ".join(errors) if errors else None
 
     @property
     def cached_tags(self) -> dict[str, StTag]:
@@ -504,44 +517,74 @@ class StSource:
         return dict(self._tags)
 
     def take_log_event(self) -> tuple[str, str] | None:
-        """``(level, text)`` to log once, or None."""
-        event, self._event = self._event, None
-        return event
+        """The next ``(level, text)`` to log once, or None."""
+        return self._events.pop(0) if self._events else None
 
-    def _due(self, last: datetime | None, now: datetime) -> bool:
-        return last is None or now - last >= self._list_interval
+    def _may_try(self, name: str, now: datetime) -> bool:
+        if self._refused_until is not None and now < self._refused_until:
+            return False
+        retry_at = self._ops[name].retry_at
+        return retry_at is None or now >= retry_at
+
+    def _failed(self, name: str, now: datetime, error: Exception | str) -> None:
+        op = self._ops[name]
+        text = error if isinstance(error, str) else str(error) or type(error).__name__
+        if isinstance(error, (StfAuthError, StRejectedError)):
+            self._refused_until = now + REFUSED_BACKOFF
+        op.retry_at = now + RETRY_INTERVAL
+        if text != op.error:
+            self._events.append(("warning", text))
+        op.error = text
+
+    def _succeeded(self, name: str) -> None:
+        op = self._ops[name]
+        if op.error is not None:
+            self._events.append(("info", RECOVERED))
+        op.error = None
+        op.retry_at = None
+        self._refused_until = None
 
     async def tags(self, now: datetime) -> dict[str, StTag]:
         """The account's tags, listed again when the list is old."""
-        if self._due(self.listed_at, now):
+        if (
+            self.listed_at is None or now - self.listed_at >= self._list_interval
+        ) and self._may_try("list", now):
             try:
                 tags = await self.client.list_tags()
             except StfError as err:
-                self._failed(str(err) or type(err).__name__)
+                self._failed("list", now, err)
             else:
                 self._tags = {tag.device_id: tag for tag in tags}
                 self.listed_at = now
-                self._succeeded()
+                self._succeeded("list")
         return dict(self._tags)
 
     async def locations(self, ids: Sequence[str], now: datetime) -> dict[str, StGeo]:
         """Last known positions of ``ids``; empty without the Find app or on error."""
         if not ids:
             return {}
-        try:
-            if self._app_id is None:
-                if not self._due(self._app_checked_at, now):
-                    return {}
-                self._app_checked_at = now
+        if self._app_id is None:
+            if not self._may_try("app", now):
+                return {}
+            try:
                 self._app_id = await self.client.find_app_id()
-                self.app_found = self._app_id is not None
-                if self._app_id is None:
-                    self._failed("The SmartThings Find app is not installed on the account")
-                    return {}
+            except StfError as err:
+                self._failed("app", now, err)
+                return {}
+            self.app_found = self._app_id is not None
+            if self._app_id is None:
+                self._failed(
+                    "app", now, "The SmartThings Find app is not installed on the account"
+                )
+                return {}
+            self._succeeded("app")
+        if not self._may_try("locations", now):
+            return {}
+        try:
             geos = await self.client.tag_locations(self._app_id, ids)
         except StfError as err:
-            self._failed(str(err) or type(err).__name__)
+            self._failed("locations", now, err)
             return {}
         self.result_codes = {device_id: geo.result_code for device_id, geo in geos.items()}
-        self._succeeded()
+        self._succeeded("locations")
         return geos

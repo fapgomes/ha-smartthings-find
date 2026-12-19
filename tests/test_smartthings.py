@@ -501,9 +501,11 @@ def test_source_keeps_last_list_on_error_and_logs_once(
         event = source.take_log_event()
         assert event is not None and event[0] == "warning"
         assert source.last_error
-        assert list(await source.tags(later)) == ["t1"]
+        # Failures wait RETRY_INTERVAL before the next attempt.
+        assert list(await source.tags(later + timedelta(minutes=31))) == ["t1"]
         assert source.take_log_event() is None
-        assert list(await source.tags(later)) == ["t1"]
+        assert len(fake.paths("/devices")) == 3
+        assert list(await source.tags(later + timedelta(minutes=62))) == ["t1"]
         assert source.take_log_event() == ("info", "SmartThings API works again")
         assert source.last_error is None
 
@@ -539,3 +541,88 @@ def test_source_locations(monkeypatch: pytest.MonkeyPatch) -> None:
         assert len(fake.paths("/installedapps")) == 1
 
     run_source(fake, scenario, monkeypatch)
+
+
+def test_list_tags_stops_on_a_repeated_next_link(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeSt()
+
+    async def scenario(client: smartthings.StClient) -> list[smartthings.StTag]:
+        page = {"items": [tag_item("t1", "me")], "_links": {"next": {"href": f"{fake.base}/devices?page=2"}}}
+        fake.device_answers = [(200, page)] * 5
+        return await client.list_tags()
+
+    run_st(fake, scenario, monkeypatch)
+    assert len(fake.paths("/devices")) == 2
+
+
+def test_source_backs_off_after_a_failed_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeSt()
+    fake.device_answers = [(500, {})]
+
+    async def scenario(source: smartthings.StSource) -> None:
+        assert await source.tags(NOW) == {}
+        assert await source.tags(NOW + timedelta(minutes=2)) == {}
+        assert len(fake.paths("/devices")) == 1
+        assert list(await source.tags(NOW + timedelta(minutes=31))) == ["t1"]
+        assert len(fake.paths("/devices")) == 2
+
+    run_source(fake, scenario, monkeypatch)
+
+
+def test_source_holds_off_after_a_refused_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = FakeSt()
+    fake.authorize_answers = [(401, {})]
+
+    async def scenario(source: smartthings.StSource) -> None:
+        assert await source.tags(NOW) == {}
+        later = NOW + timedelta(minutes=31)
+        assert await source.tags(later) == {}
+        assert await source.locations(["t1"], later) == {}
+        assert len(fake.paths("/auth/oauth2/v2/authorize")) == 1
+        assert list(await source.tags(NOW + smartthings.REFUSED_BACKOFF)) == ["t1"]
+
+    run_source(fake, scenario, monkeypatch)
+
+
+def test_source_list_error_is_not_cleared_by_locations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeSt()
+
+    async def scenario(source: smartthings.StSource) -> None:
+        await source.tags(NOW)
+        later = NOW + timedelta(minutes=31)
+        fake.device_answers = [(500, {})]
+        await source.tags(later)
+        await source.locations(["t1"], later)
+        events = drain(source)
+        assert [level for level, _text in events] == ["warning"]
+        assert source.last_error
+
+    run_source(fake, scenario, monkeypatch)
+
+
+def test_source_missing_app_is_logged_once_across_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeSt()
+    fake.apps = {"items": []}
+
+    async def scenario(source: smartthings.StSource) -> None:
+        events = []
+        for minutes in (0, 31, 62):
+            now = NOW + timedelta(minutes=minutes)
+            await source.tags(now)
+            await source.locations(["t1"], now)
+            events += drain(source)
+        assert [level for level, _text in events] == ["warning"]
+        assert len(fake.paths("/devices")) == 3
+
+    run_source(fake, scenario, monkeypatch)
+
+
+def drain(source: smartthings.StSource) -> list[tuple[str, str]]:
+    events = []
+    while (event := source.take_log_event()) is not None:
+        events.append(event)
+    return events
