@@ -311,6 +311,16 @@ The API client (`api.py`), the Samsung Account sign-in (`account.py`) and the
 SmartThings API client (`smartthings.py`) do not depend on Home Assistant.
 The tests run against a local server that simulates Samsung, with no account
 or cookie.
+
+The config flow, setup and entities are tested with Home Assistant in
+`tests_ha/`, which has its own requirements. Home Assistant does not run on
+Windows; on Linux or macOS, in a virtual environment:
+
+```sh
+python3 -m pip install -r tests_ha/requirements.txt
+python3 -m pytest tests_ha
+```
+
 `tools/extract_site_js.py` downloads the website's public JavaScript and
 lists the endpoints and operations it uses.
 
