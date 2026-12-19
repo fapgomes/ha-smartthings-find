@@ -84,18 +84,23 @@ from .models import (
     SOURCE_SMARTTHINGS,
     SOURCE_STF,
     DeviceState,
+    apply_geo,
     assign_smartthings,
     backoff_step,
     device_from_store,
     device_from_tag,
     drop_duplicate_stf,
     merged_device,
-    report_from_geo,
     smartthings_twins,
     state_from_store,
     state_to_store,
 )
-from .smartthings import StClient as StApiClient, StSource
+from .smartthings import (
+    StClient as StApiClient,
+    StSource,
+    accept_language,
+    create_st_session,
+)
 from .store import SessionStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -495,8 +500,9 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             self._states[device.device_id].source = SOURCE_STF
         registry = dr.async_get(self.hass)
         now = datetime.now(timezone.utc)
-        new_ids += await self._async_poll_smartthings(registry, now)
 
+        # STF first, so a slow SmartThings API cannot delay it. The loop only
+        # sees devices STF served in this poll.
         for device_id, state in self._states.items():
             if not state.served or state.source == SOURCE_SMARTTHINGS:
                 continue
@@ -522,6 +528,7 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             state.raw["snapshot"] = snapshot
             self._merge_report(state, parse_response_report(snapshot))
 
+        new_ids += await self._async_poll_smartthings(registry, now)
         await self._async_check_degraded()
         await self._persist()
         if new_ids:
@@ -547,11 +554,6 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
             or device_id in smartthings_twins(self._states)
         )
 
-    def _st_language(self) -> str:
-        language = getattr(self.hass.config, "language", None) or "en"
-        country = getattr(self.hass.config, "country", None)
-        return f"{language}-{country}" if country and "-" not in language else language
-
     async def _async_poll_smartthings(
         self, registry: dr.DeviceRegistry, now: datetime
     ) -> list[str]:
@@ -568,7 +570,14 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
         try:
             if self._st is None:
                 self._st = StSource(
-                    StApiClient(create_session({}), grant, language=self._st_language())
+                    StApiClient(
+                        create_st_session(),
+                        grant,
+                        language=accept_language(
+                            getattr(self.hass.config, "language", None),
+                            getattr(self.hass.config, "country", None),
+                        ),
+                    )
                 )
             tags = await self._st.tags(now)
             disabled = {
@@ -594,14 +603,12 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
                 state.source = SOURCE_SMARTTHINGS
             geos = await self._st.locations(list(dict.fromkeys(served.values())), now)
             for device_id, st_id in served.items():
-                if (geo := geos.get(st_id)) is None:
-                    continue
-                state = self._states[device_id]
-                state.raw["st_geolocation"] = geo.raw
-                self._merge_report(state, report_from_geo(geo))
+                if (geo := geos.get(st_id)) is not None:
+                    apply_geo(self._states[device_id], geo)
             self._st_unexpected = None
         except Exception as err:  # noqa: BLE001 - must never fail the STF poll
-            text = f"{type(err).__name__}: {err}"
+            # Only the type: the message may hold an ID, and diagnostics are shared.
+            text = type(err).__name__
             if text != self._st_unexpected:
                 self._st_unexpected = text
                 _LOGGER.warning("SmartThings API part failed: %s", text, exc_info=True)
@@ -906,6 +913,12 @@ class StfCoordinator(DataUpdateCoordinator[dict[str, DeviceState]]):
     @callback
     def device_ids(self) -> list[str]:
         return list(self._states)
+
+    @callback
+    def device(self, device_id: str) -> StfDevice | None:
+        """The current device, also for one announced before the next update."""
+        state = self._states.get(device_id)
+        return state.device if state is not None else None
 
     @callback
     def device_info(self, device_id: str) -> DeviceInfo:

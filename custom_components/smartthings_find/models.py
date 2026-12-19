@@ -11,7 +11,6 @@ from typing import TYPE_CHECKING, Any
 try:
     from .api import (
         StfDevice,
-        StfDeviceReport,
         StfLocation,
         StfLockStatus,
         StfOperationStatus,
@@ -19,7 +18,6 @@ try:
 except ImportError:  # imported as a top-level module by the tests
     from api import (  # type: ignore[no-redef]
         StfDevice,
-        StfDeviceReport,
         StfLocation,
         StfLockStatus,
         StfOperationStatus,
@@ -146,9 +144,25 @@ def device_from_tag(tag: StTag, user_id: str) -> StfDevice:
     )
 
 
-def report_from_geo(geo: StGeo) -> StfDeviceReport:
-    """The battery and position of a SmartThings answer, as a report."""
-    return StfDeviceReport(battery=geo.battery, location=geo.location)
+def apply_geo(state: DeviceState, geo: StGeo) -> None:
+    """Take a SmartThings answer's position and battery when they are newer.
+
+    The battery keeps the time of the position it came with, which can be
+    days old, rather than the time of the request.
+    """
+    state.raw["st_geolocation"] = geo.raw
+    location = geo.location
+    if location is not None and (
+        state.location is None or location.reported_at > state.location.reported_at
+    ):
+        state.location = location
+    if (
+        geo.battery is not None
+        and geo.reported_at is not None
+        and (state.battery_at is None or geo.reported_at > state.battery_at)
+    ):
+        state.battery = geo.battery
+        state.battery_at = geo.reported_at
 
 
 def device_from_store(device_id: str, data: dict[str, Any]) -> StfDevice:

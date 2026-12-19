@@ -12,6 +12,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+import aiohttp
 import pytest
 from aiohttp import web
 from yarl import URL
@@ -237,6 +238,8 @@ class FakeSt:
             "message": {"items": [{"deviceId": "t1", "resultCode": "200", "geolocations": []}]},
         }
         self.base = ""
+        self.apps_status = 200
+        self.execute_status = 200
 
     async def handle(self, request: web.Request) -> web.Response:
         path = request.path
@@ -271,9 +274,9 @@ class FakeSt:
                 return web.json_response(body, status=status)
             return web.json_response(self.devices)
         if path == "/installedapps":
-            return web.json_response(self.apps)
+            return web.json_response(self.apps, status=self.apps_status)
         if path == "/installedapps/app-1/execute":
-            return web.json_response(self.execute)
+            return web.json_response(self.execute, status=self.execute_status)
         return web.Response(status=404)
 
     def paths(self, path: str) -> list[dict[str, Any]]:
@@ -626,3 +629,86 @@ def drain(source: smartthings.StSource) -> list[tuple[str, str]]:
     while (event := source.take_log_event()) is not None:
         events.append(event)
     return events
+
+
+def test_source_looks_the_app_up_again_after_it_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeSt()
+
+    async def scenario(source: smartthings.StSource) -> None:
+        assert list(await source.locations(["t1"], NOW)) == ["t1"]
+        fake.execute_status = 404
+        assert await source.locations(["t1"], NOW + timedelta(minutes=2)) == {}
+        fake.execute_status = 200
+        later = NOW + timedelta(minutes=33)
+        assert list(await source.locations(["t1"], later)) == ["t1"]
+        assert len(fake.paths("/installedapps")) == 2
+
+    run_source(fake, scenario, monkeypatch)
+
+
+def test_source_retries_a_connection_error_sooner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeSt()
+    fake.apps_status = 503
+
+    async def scenario(source: smartthings.StSource) -> None:
+        assert await source.locations(["t1"], NOW) == {}
+        fake.apps_status = 200
+        assert await source.locations(["t1"], NOW + timedelta(minutes=2)) == {}
+        soon = NOW + smartthings.CONNECTION_RETRY_INTERVAL
+        assert list(await source.locations(["t1"], soon)) == ["t1"]
+
+    run_source(fake, scenario, monkeypatch)
+
+
+def test_parse_geolocations_keeps_the_time_of_the_battery() -> None:
+    payload = {
+        "message": {
+            "items": [
+                {
+                    "deviceId": "t3",
+                    "resultCode": "200",
+                    "geolocations": [
+                        {"latitude": "x", "lastUpdateTime": 1766000000000, "battery": "FULL"}
+                    ],
+                }
+            ]
+        }
+    }
+    geo = smartthings.parse_geolocations(payload)["t3"]
+    assert geo.reported_at == datetime(2025, 12, 17, 19, 33, 20, tzinfo=timezone.utc)
+    empty = smartthings.parse_geolocations(
+        {"message": {"items": [{"deviceId": "t4", "geolocations": []}]}}
+    )["t4"]
+    assert empty.reported_at is None
+
+
+def test_st_session_has_no_cookies_and_the_app_user_agent() -> None:
+    async def scenario() -> None:
+        session = smartthings.create_st_session()
+        try:
+            assert isinstance(session.cookie_jar, aiohttp.DummyCookieJar)
+            assert session.headers["User-Agent"] == smartthings.ST_USER_AGENT
+        finally:
+            await session.close()
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("language", "country", "expected"),
+    [
+        ("pt", "PT", "pt-PT"),
+        ("pt-BR", None, "pt-BR"),
+        ("pt-BR", "PT", "pt-BR"),
+        ("pt", None, "pt"),
+        ("en", None, "en-US"),
+        (None, None, "en-US"),
+        ("", "US", "en-US"),
+    ],
+)
+def test_accept_language(language: str | None, country: str | None, expected: str) -> None:
+    assert smartthings.accept_language(language, country) == expected

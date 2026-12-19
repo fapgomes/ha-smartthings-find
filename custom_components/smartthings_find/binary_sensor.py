@@ -32,8 +32,9 @@ def _device_sensors(
     coordinator: StfCoordinator, device_id: str
 ) -> list[BinarySensorEntity]:
     sensors: list[BinarySensorEntity] = [StfConnectedSensor(coordinator, device_id)]
-    state = (coordinator.data or {}).get(device_id)
-    if state is None or state.device.has_lock:
+    # Not coordinator.data: devices are announced before it is updated.
+    device = coordinator.device(device_id)
+    if device is None or device.has_lock:
         sensors.append(StfLockSensor(coordinator, device_id))
     return sensors
 

@@ -73,6 +73,9 @@ LIST_INTERVAL = timedelta(minutes=30)
 # sign-in, the whole SmartThings part does (the master token also renews
 # the STF session, so it is not spent on retries).
 RETRY_INTERVAL = LIST_INTERVAL
+# A network error or a busy server is retried sooner.
+CONNECTION_RETRY_INTERVAL = timedelta(minutes=5)
+REQUEST_TIMEOUT = 15
 REFUSED_BACKOFF = timedelta(hours=6)
 MAX_PAGES = 20
 RECOVERED = "SmartThings API works again"
@@ -103,6 +106,8 @@ class StGeo:
     location: StfLocation | None
     battery: int | None
     raw: dict[str, Any]
+    # When the newest position (and its battery) was reported.
+    reported_at: datetime | None = None
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -185,17 +190,20 @@ def parse_geolocations(payload: Any) -> dict[str, StGeo]:
         )
         location = None
         battery = None
+        reported_at = None
         if newest is not None:
             battery = parse_battery(newest.get("battery"))
             latitude = _float(newest.get("latitude"))
             longitude = _float(newest.get("longitude"))
             stamp = _timestamp_ms(newest.get("lastUpdateTime"))
-            if latitude is not None and longitude is not None and stamp:
+            if stamp:
+                reported_at = datetime.fromtimestamp(stamp / 1000, tz=timezone.utc)
+            if latitude is not None and longitude is not None and reported_at:
                 location = StfLocation(
                     latitude=latitude,
                     longitude=longitude,
                     accuracy=_float(newest.get("accuracy")),
-                    reported_at=datetime.fromtimestamp(stamp / 1000, tz=timezone.utc),
+                    reported_at=reported_at,
                     operation=OPERATION,
                     location_type="last",
                 )
@@ -205,8 +213,21 @@ def parse_geolocations(payload: Any) -> dict[str, StGeo]:
             location=location,
             battery=battery,
             raw=item,
+            reported_at=reported_at,
         )
     return result
+
+
+def accept_language(language: str | None, country: str | None) -> str:
+    """``Accept-Language`` from Home Assistant's language and country."""
+    language = (language or "").strip()
+    if "-" in language:
+        return language
+    if not language:
+        language = "en"
+    if country:
+        return f"{language}-{country.strip().upper()}"
+    return "en-US" if language == "en" else language
 
 
 def time_zone_offset(now: datetime) -> str:
@@ -264,6 +285,15 @@ class StToken:
 
     access_token: str
     expires_at: datetime
+
+
+def create_st_session() -> aiohttp.ClientSession:
+    """A session for the SmartThings API: no cookies, the app's User-Agent."""
+    return aiohttp.ClientSession(
+        cookie_jar=aiohttp.DummyCookieJar(),
+        timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+        headers={"User-Agent": ST_USER_AGENT},
+    )
 
 
 class StRejectedError(StfError):
@@ -531,7 +561,11 @@ class StSource:
         text = error if isinstance(error, str) else str(error) or type(error).__name__
         if isinstance(error, (StfAuthError, StRejectedError)):
             self._refused_until = now + REFUSED_BACKOFF
-        op.retry_at = now + RETRY_INTERVAL
+        op.retry_at = now + (
+            CONNECTION_RETRY_INTERVAL
+            if isinstance(error, StfConnectionError)
+            else RETRY_INTERVAL
+        )
         if text != op.error:
             self._events.append(("warning", text))
         op.error = text
@@ -584,6 +618,9 @@ class StSource:
             geos = await self.client.tag_locations(self._app_id, ids)
         except StfError as err:
             self._failed("locations", now, err)
+            if not isinstance(err, StfConnectionError):
+                # The app may have been reinstalled: look it up again next time.
+                self._app_id = None
             return {}
         self.result_codes = {device_id: geo.result_code for device_id, geo in geos.items()}
         self._succeeded("locations")

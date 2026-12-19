@@ -208,11 +208,6 @@ def test_device_from_tag_and_report_from_geo() -> None:
     assert device.st_device_id == "st-1"
     assert device.raw == {"deviceTypeCode": "TAG"}
     assert device.is_tag
-    location = api.StfLocation(41.5, -8.4, 10.0, T1, "SMARTTHINGS", "last")
-    geo = smartthings.StGeo("st-1", "200", location, 55, {})
-    report = models.report_from_geo(geo)
-    assert report.location == location
-    assert report.battery == 55
 
 
 def test_device_state_defaults_to_stf_source() -> None:
@@ -249,3 +244,28 @@ def test_merged_device_keeps_the_link() -> None:
     new = stf_tag("X", None)
     assert models.merged_device(old, new).st_device_id == "S"
     assert models.merged_device(old, stf_tag("X", "T")).st_device_id == "T"
+
+
+def test_apply_geo_takes_position_and_battery_with_their_time() -> None:
+    state = tag_state("st-1", "st-1")
+    location = api.StfLocation(41.5, -8.4, 10.0, T1, "SMARTTHINGS", "last")
+    models.apply_geo(state, smartthings.StGeo("st-1", "200", location, 55, {"x": 1}, T1))
+    assert state.location == location
+    assert (state.battery, state.battery_at) == (55, T1)
+    assert state.raw["st_geolocation"] == {"x": 1}
+
+
+def test_apply_geo_never_goes_back_in_time() -> None:
+    state = tag_state("st-1", "st-1")
+    newer = api.StfLocation(41.6, -8.5, 10.0, T2, "LOCATION", "basic")
+    state.location, state.battery, state.battery_at = newer, 100, T2
+    older = api.StfLocation(41.5, -8.4, 10.0, T1, "SMARTTHINGS", "last")
+    models.apply_geo(state, smartthings.StGeo("st-1", "200", older, 15, {}, T1))
+    assert state.location == newer
+    assert (state.battery, state.battery_at) == (100, T2)
+
+
+def test_apply_geo_without_battery_time_keeps_the_battery() -> None:
+    state = tag_state("st-1", "st-1")
+    models.apply_geo(state, smartthings.StGeo("st-1", "200", None, None, {}, None))
+    assert (state.battery, state.battery_at, state.location) == (None, None, None)

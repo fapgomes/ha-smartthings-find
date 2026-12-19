@@ -244,7 +244,8 @@ again. The entities may then get different IDs.
   the SmartThings Find website, use the **Samsung Account** method
   (**Reconfigure**): it reads them from the SmartThings API. The `smartthings`
   section of the diagnostics shows how many tags the API returned, whether the
-  Find app was found on the account and the last error.
+  Find app was found on the account and the last error. A tag device left
+  from before, which no longer updates, can be deleted from its device page.
 - **Diagnostics:** on the integration page, ⋮ → **Download diagnostics**.
   They include the API responses, with the cookie, the account
   authorization, user IDs and coordinates redacted.
@@ -263,8 +264,9 @@ python3 -m pytest tests
 ```
 
 The API client (`api.py`), the Samsung Account sign-in (`account.py`) and the
-SmartThings API client (`smartthings.py`) do not depend on Home Assistant. The tests run against a local server that
-simulates Samsung, with no account or cookie.
+SmartThings API client (`smartthings.py`) do not depend on Home Assistant.
+The tests run against a local server that simulates Samsung, with no account
+or cookie.
 `tools/extract_site_js.py` downloads the website's public JavaScript and
 lists the endpoints and operations it uses.
 

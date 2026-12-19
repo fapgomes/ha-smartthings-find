@@ -39,8 +39,9 @@ def _device_sensors(coordinator: StfCoordinator, device_id: str) -> list[SensorE
         StfLastResultSensor(coordinator, device_id),
     ]
     # Tags report no network; they relay through nearby Galaxy devices.
-    state = (coordinator.data or {}).get(device_id)
-    if state is None or not state.device.is_tag:
+    # Not coordinator.data: devices are announced before it is updated.
+    device = coordinator.device(device_id)
+    if device is None or not device.is_tag:
         sensors.append(StfNetworkSensor(coordinator, device_id))
     return sensors
 
