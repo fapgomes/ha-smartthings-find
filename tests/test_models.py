@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import api
 import models
+import smartthings
 
 T1 = datetime(2026, 9, 29, 22, 14, 42, tzinfo=timezone.utc)
 T2 = datetime(2026, 9, 29, 22, 29, 11, tzinfo=timezone.utc)
@@ -131,3 +132,89 @@ def test_st_device_id_survives_the_store() -> None:
     assert data["st_device_id"] == "st-1"
     assert models.state_from_store("200", data).device.st_device_id == "st-1"
     assert models.device_from_store("201", {}).st_device_id is None
+
+
+# ----------------------------------------------------------------------
+# Linking STF tags with the SmartThings API
+
+
+
+def tag_state(device_id: str, st_id: str | None, *, served: bool = True) -> models.DeviceState:
+    device = api.StfDevice(device_id, "Keys", "TAG", "", "u1", {}, st_device_id=st_id)
+    return models.DeviceState(device=device, served=served)
+
+
+def stf_tag(device_id: str, st_id: str | None) -> api.StfDevice:
+    return api.StfDevice(device_id, "Keys", "TAG", "", "u1", {}, st_device_id=st_id)
+
+
+def st_tag(device_id: str) -> smartthings.StTag:
+    return smartthings.StTag(device_id, "Keys", "EI-T5600", False)
+
+
+def test_drop_duplicate_stf_keeps_the_tag_it_already_has() -> None:
+    states = {"200": tag_state("200", "st-1")}
+    devices = [stf_tag("200", "st-1"), stf_tag("300", None)]
+    assert models.drop_duplicate_stf(devices, states) == devices
+
+
+def test_drop_duplicate_stf_skips_a_tag_known_by_its_smartthings_id() -> None:
+    states = {"st-1": tag_state("st-1", "st-1")}
+    devices = [stf_tag("200", "st-1"), stf_tag("300", "st-2")]
+    assert models.drop_duplicate_stf(devices, states) == [devices[1]]
+
+
+def test_assign_smartthings_takes_tags_stf_stopped_serving() -> None:
+    states = {"200": tag_state("200", "st-1", served=False)}
+    served, new = models.assign_smartthings(states, {"st-1": st_tag("st-1")}, set())
+    assert served == {"200": "st-1"}
+    assert new == []
+
+
+def test_assign_smartthings_leaves_stf_served_tags() -> None:
+    states = {"200": tag_state("200", "st-1", served=True)}
+    served, new = models.assign_smartthings(states, {"st-1": st_tag("st-1")}, set())
+    assert served == {}
+    assert new == []
+
+
+def test_assign_smartthings_new_tags_and_disabled() -> None:
+    states = {
+        "200": tag_state("200", "st-1", served=False),
+        "st-5": tag_state("st-5", "st-5", served=False),
+    }
+    tags = {tag: st_tag(tag) for tag in ("st-1", "st-5", "st-9")}
+    served, new = models.assign_smartthings(states, tags, {"200"})
+    assert served == {"st-5": "st-5"}
+    assert new == [tags["st-9"]]
+
+
+def test_assign_smartthings_without_st_id_uses_none() -> None:
+    states = {"200": tag_state("200", None, served=False)}
+    served, new = models.assign_smartthings(states, {"st-1": st_tag("st-1")}, set())
+    assert served == {}
+    assert new == [st_tag("st-1")]
+
+
+def test_device_from_tag_and_report_from_geo() -> None:
+    device = models.device_from_tag(st_tag("st-1"), "u1")
+    assert (device.device_id, device.name, device.type_code, device.model) == (
+        "st-1",
+        "Keys",
+        "TAG",
+        "EI-T5600",
+    )
+    assert device.user_id == "u1"
+    assert device.st_device_id == "st-1"
+    assert device.raw == {"deviceTypeCode": "TAG"}
+    assert device.is_tag
+    location = api.StfLocation(41.5, -8.4, 10.0, T1, "SMARTTHINGS", "last")
+    geo = smartthings.StGeo("st-1", "200", location, 55, {})
+    report = models.report_from_geo(geo)
+    assert report.location == location
+    assert report.battery == 55
+
+
+def test_device_state_defaults_to_stf_source() -> None:
+    assert tag_state("200", None).source == models.SOURCE_STF
+    assert models.SOURCE_SMARTTHINGS == "smartthings"

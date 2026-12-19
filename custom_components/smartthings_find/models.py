@@ -4,13 +4,33 @@ from __future__ import annotations
 
 import math
 from dataclasses import MISSING, asdict, dataclass, field, fields
+from collections.abc import Collection, Mapping
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 try:
-    from .api import StfDevice, StfLocation, StfLockStatus, StfOperationStatus
+    from .api import (
+        StfDevice,
+        StfDeviceReport,
+        StfLocation,
+        StfLockStatus,
+        StfOperationStatus,
+    )
 except ImportError:  # imported as a top-level module by the tests
-    from api import StfDevice, StfLocation, StfLockStatus, StfOperationStatus
+    from api import (  # type: ignore[no-redef]
+        StfDevice,
+        StfDeviceReport,
+        StfLocation,
+        StfLockStatus,
+        StfOperationStatus,
+    )
+
+if TYPE_CHECKING:
+    from .smartthings import StGeo, StTag
+
+# Where a device's data comes from in the current poll (memory only).
+SOURCE_STF = "stf"
+SOURCE_SMARTTHINGS = "smartthings"
 
 
 @dataclass(slots=True)
@@ -29,6 +49,74 @@ class DeviceState:
     # Automatic location requests: None follows the default for the device type.
     auto_location: bool | None = None
     raw: dict[str, Any] = field(default_factory=dict)
+    source: str = SOURCE_STF
+
+
+def _smartthings_id(device_id: str, state: DeviceState) -> str:
+    """The SmartThings ID a state is known by (its own key for API-only tags)."""
+    return state.device.st_device_id or device_id
+
+
+def drop_duplicate_stf(
+    devices: list[StfDevice], states: Mapping[str, DeviceState]
+) -> list[StfDevice]:
+    """Leave out STF tags already known under another ID.
+
+    A tag first seen through the SmartThings API is keyed by its SmartThings
+    ID; when STF starts returning it (with that ID as ``deviceUuid``), the
+    existing device keeps it instead of a second one appearing.
+    """
+    known = {
+        _smartthings_id(device_id, state): device_id
+        for device_id, state in states.items()
+    }
+    return [
+        device
+        for device in devices
+        if not device.st_device_id
+        or known.get(device.st_device_id, device.device_id) == device.device_id
+    ]
+
+
+def assign_smartthings(
+    states: Mapping[str, DeviceState],
+    tags: Mapping[str, StTag],
+    disabled: Collection[str],
+) -> tuple[dict[str, str], list[StTag]]:
+    """Which devices the SmartThings API serves, and which of its tags are new.
+
+    Returns ``(served, new)``: ``served`` maps the ID of every device STF did
+    not serve in this poll, whose SmartThings ID the API lists and that is
+    not disabled, to that SmartThings ID; ``new`` lists the API's tags no
+    device is known by.
+    """
+    served: dict[str, str] = {}
+    known: set[str] = set(states)
+    for device_id, state in states.items():
+        st_id = _smartthings_id(device_id, state)
+        known.add(st_id)
+        if not state.served and st_id in tags and device_id not in disabled:
+            served[device_id] = st_id
+    new = [tag for st_id, tag in tags.items() if st_id not in known]
+    return served, new
+
+
+def device_from_tag(tag: StTag, user_id: str) -> StfDevice:
+    """A device for a tag only the SmartThings API returns."""
+    return StfDevice(
+        device_id=tag.device_id,
+        name=tag.name,
+        type_code="TAG",
+        model=tag.model,
+        user_id=user_id,
+        raw={"deviceTypeCode": "TAG"},
+        st_device_id=tag.device_id,
+    )
+
+
+def report_from_geo(geo: StGeo) -> StfDeviceReport:
+    """The battery and position of a SmartThings answer, as a report."""
+    return StfDeviceReport(battery=geo.battery, location=geo.location)
 
 
 def device_from_store(device_id: str, data: dict[str, Any]) -> StfDevice:
