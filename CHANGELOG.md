@@ -1,5 +1,41 @@
 # Changelog
 
+## 2.6.0 — 2026-12-20
+
+### Added
+
+- **More than one Samsung account (#6, #8).** Each Samsung account is now
+  its own entry, so another account can be added with **Add hub**. Adding an
+  account that is already set up is refused. Re-authentication, Reconfigure
+  and a new cookie in the options only accept the entry's own account. Entity
+  unique IDs and device identifiers do not change, so dashboards, automations
+  and history are kept. An entry from an earlier version is matched to its
+  account when it starts, with no reload. An entry that cannot be matched yet
+  keeps working and is matched on a later start. The README explains how to
+  add another account.
+- **Devices that move to another account.** A device keeps its entities in
+  the entry that has them until it is deleted there. The other entry then
+  adds it at its next update, with no reload. Meanwhile the old entry does
+  not count it as missing, so it neither renews its session nor asks for a
+  new cookie because of it. A SmartTag shared between two set-up accounts is
+  shown in each entry, as each account lists it.
+- **Diagnostics:** `account_identified` and `entry_identity_matches`, as
+  booleans only.
+- **Home Assistant tests** in `tests_ha/`, with their own requirements;
+  `tests/` still runs without Home Assistant.
+
+### Fixed
+
+- **A deleted device that Samsung lists again** gets its entities back
+  without a reload.
+- **A new device found by an update that then fails** is added at the next
+  update instead of waiting for a reload.
+- **Deleting a device while an update waits for its snapshot** no longer
+  makes that update fail.
+
+Thanks to @neilbrencode for adding support for more than one account and
+for the tests that found the fixes above (#8).
+
 ## 2.5.1 — 2026-12-19
 
 ### Changed
