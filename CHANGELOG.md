@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.6.1 — 2026-12-20
+
+### Fixed
+
+- **Reconfigure and re-authentication reload the entry once (#7).** After a
+  successful Reconfigure or re-authentication, the entry was set up twice in
+  a row, which asked Samsung for the device list once more than needed, and
+  Home Assistant 2026.12 logged a warning about the integration. The entry
+  is now reloaded once, also when it was not running because its sign-in
+  had failed. Thanks to @neilbrencode for reporting it and for pointing out
+  the fix.
+
 ## 2.6.0 — 2026-12-20
 
 ### Added
