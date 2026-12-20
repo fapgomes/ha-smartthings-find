@@ -9,6 +9,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
     ConfigEntry,
     ConfigFlow,
     ConfigFlowResult,
@@ -282,14 +283,35 @@ class StfConfigFlow(ConfigFlow, domain=DOMAIN):
         if error is not None:
             raise AbortFlow(error)
         if self._entry is not None:
-            return self.async_update_reload_and_abort(
-                self._entry, data=data, unique_id=account
-            )
+            return self._update_and_abort(self._entry, data, account)
         await self.async_set_unique_id(account)
         self._abort_if_unique_id_configured()
         return self.async_create_entry(
             title="SmartThings Find", data=data, options=_options_from_input(user_input)
         )
+
+    def _update_and_abort(
+        self, entry: ConfigEntry, data: dict[str, Any], account: str
+    ) -> ConfigFlowResult:
+        """Save the new sign-in and reload the entry once (#7).
+
+        A set-up entry has an update listener that reloads it when its data
+        changes, so ``async_update_reload_and_abort`` would reload it a second
+        time, and Home Assistant logs a warning for that. The flow reloads the
+        entry itself only when no listener will: the entry is not set up (its
+        sign-in failed at start-up) or its data did not change.
+        """
+        changed = self.hass.config_entries.async_update_entry(
+            entry, data=data, unique_id=account
+        )
+        if not changed or not entry.update_listeners:
+            self.hass.config_entries.async_schedule_reload(entry.entry_id)
+        reason = (
+            "reconfigure_successful"
+            if self.source == SOURCE_RECONFIGURE
+            else "reauth_successful"
+        )
+        return self.async_abort(reason=reason)
 
     def _schema(self, fields: dict[Any, Any]) -> vol.Schema:
         """The step's own fields, plus the settings when creating the entry."""

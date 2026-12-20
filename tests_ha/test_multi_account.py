@@ -16,6 +16,8 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+from custom_components.smartthings_find import async_setup_entry
+
 from .conftest import DOMAIN, FakeSamsung, device
 
 NEIL = "JSESSIONID=neil"
@@ -286,9 +288,13 @@ async def reconfigure_with_cookie(
     result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"next_step_id": "cookie"}
     )
-    return await hass.config_entries.flow.async_configure(
+    result = await hass.config_entries.flow.async_configure(
         result["flow_id"], {"cookie": cookie}
     )
+    # A successful flow reloads the entry in a task: let it finish before
+    # the test does, or Home Assistant stops in the middle of it.
+    await hass.async_block_till_done()
+    return result
 
 
 async def test_reconfigure_with_another_account_is_refused(
@@ -371,25 +377,82 @@ async def test_reconfigure_with_unidentifiable_account_shows_error(
     assert entry.data["cookie"] == NEIL
 
 
-async def test_successful_reconfigure_keeps_the_entry_running(
-    hass: HomeAssistant, accounts: FakeSamsung
-) -> None:
-    """Reconfigure with the same account updates the entry and reloads it.
+def count_setups() -> Any:
+    """Patch the integration's setup to count how often an entry is set up."""
+    return patch(
+        "custom_components.smartthings_find.async_setup_entry",
+        wraps=async_setup_entry,
+    )
 
-    The number of reloads is not asserted: 2.4.2 already reloads twice here
-    (the flow's reload plus the update listener), which Home Assistant
-    reports as breaking in 2026.12; that is tracked separately.
+
+@pytest.mark.parametrize("cookie", ["JSESSIONID=neil; x=2", NEIL])
+async def test_successful_reconfigure_reloads_the_entry_once(
+    hass: HomeAssistant,
+    accounts: FakeSamsung,
+    caplog: pytest.LogCaptureFixture,
+    cookie: str,
+) -> None:
+    """Reconfigure with the same account updates the entry and reloads it once.
+
+    A new cookie changes the entry, so its update listener reloads it; the
+    same cookie changes nothing, so the flow reloads it. Never both, which
+    Home Assistant also reports in the log (#7).
     """
     entry = cookie_entry(NEIL, "U-NEIL")
     await setup(hass, entry)
-    result = await reconfigure_with_cookie(hass, entry, "JSESSIONID=neil; x=2")
-    await hass.async_block_till_done()
+    with count_setups() as setups:
+        result = await reconfigure_with_cookie(hass, entry, cookie)
+        await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
+    assert setups.call_count == 1
+    assert "has an update listener" not in caplog.text
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.data["cookie"] == "JSESSIONID=neil; x=2"
+    assert entry.data["cookie"] == cookie
     assert entry.unique_id == "U-NEIL"
     # Only the running entry's session stays open.
     assert accounts.sessions_open == 1
+
+
+async def test_reauth_sets_up_an_entry_that_is_not_set_up(
+    hass: HomeAssistant, accounts: FakeSamsung, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An entry that is not set up has no update listener: the flow reloads it."""
+    entry = cookie_entry(NEIL, "U-NEIL")
+    entry.add_to_hass(hass)
+    with count_setups() as setups:
+        result = await entry.start_reauth_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "cookie"}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"cookie": "JSESSIONID=neil; x=2"}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert setups.call_count == 1
+    assert "has an update listener" not in caplog.text
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.data["cookie"] == "JSESSIONID=neil; x=2"
+
+
+async def test_reauth_of_a_running_entry_reloads_it_once(
+    hass: HomeAssistant, accounts: FakeSamsung, caplog: pytest.LogCaptureFixture
+) -> None:
+    entry = cookie_entry(NEIL, "U-NEIL")
+    await setup(hass, entry)
+    with count_setups() as setups:
+        result = await entry.start_reauth_flow(hass)
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"next_step_id": "cookie"}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"cookie": "JSESSIONID=neil; x=2"}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert setups.call_count == 1
+    assert "has an update listener" not in caplog.text
+    assert entry.state is ConfigEntryState.LOADED
 
 
 async def submit_options(
