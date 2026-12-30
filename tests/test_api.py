@@ -140,6 +140,104 @@ def test_parse_operations_picks_newest_location_and_battery() -> None:
     assert report.operations == ["CHECK_CONNECTION", "LOCATION", "LASTLOC", "OFFLINE_LOC"]
 
 
+def test_parse_operations_reads_earbud_battery_levels() -> None:
+    ops = [
+        {
+            "oprnType": "CHECK_CONNECTION",
+            "oprnCrtDate": "20261230151809",
+            "oprnDoneDate": "20261230151810",
+            "oprnStsCd": "2800",
+            "oprnResultCode": "1200",
+            "extra": {
+                "left": {"battery": "81", "status": "0", "isConnected": False},
+                "right": {"battery": "13", "status": "0", "isConnected": False},
+            },
+        }
+    ]
+    report = api.parse_operations(ops)
+    assert report.battery == 13
+    assert report.connection is not None
+    assert report.connection.outcome == "success"
+    assert report.connection.connected is False
+
+
+def test_parse_operations_earbud_connected_when_one_bud_answered() -> None:
+    ops = [
+        {
+            "oprnType": "CHECK_CONNECTION",
+            "oprnCrtDate": "20261230151809",
+            "oprnStsCd": "2800",
+            "oprnResultCode": "1200",
+            "extra": {
+                "left": {"battery": "81", "isConnected": False},
+                "right": {"battery": "13", "isConnected": True},
+            },
+        }
+    ]
+    assert api.parse_operations(ops).connection.connected is True
+
+
+def test_parse_operations_top_level_is_connected_takes_priority() -> None:
+    ops = [
+        {
+            "oprnType": "CHECK_CONNECTION",
+            "oprnCrtDate": "20261230151809",
+            "oprnStsCd": "2800",
+            "oprnResultCode": "1200",
+            "extra": {"battery": "FULL", "isConnected": False},
+        }
+    ]
+    assert api.parse_operations(ops).connection.connected is False
+
+
+def test_parse_operations_single_bud_and_connection_fallback() -> None:
+    def report(extra: dict) -> api.StfDeviceReport:
+        return api.parse_operations(
+            [
+                {
+                    "oprnType": "CHECK_CONNECTION",
+                    "oprnCrtDate": "20261230151809",
+                    "oprnStsCd": "2800",
+                    "oprnResultCode": "1200",
+                    "extra": extra,
+                }
+            ]
+        )
+
+    left_only = report({"left": {"battery": "81", "isConnected": True}})
+    assert (left_only.battery, left_only.connection.connected) == (81, True)
+
+    right_only = report({"right": {"battery": "13", "isConnected": False}})
+    assert (right_only.battery, right_only.connection.connected) == (13, False)
+
+    # A bud with battery but no isConnected flag still falls back to the operation outcome.
+    no_bud_flag = report({"left": {"battery": "81"}, "right": {"battery": "13"}})
+    assert (no_bud_flag.battery, no_bud_flag.connection.connected) == (13, True)
+
+    # One bud answering while the other omits isConnected uses the available flag.
+    mixed_flags = report({"left": {"battery": "81"}, "right": {"battery": "13", "isConnected": False}})
+    assert (mixed_flags.battery, mixed_flags.connection.connected) == (13, False)
+
+
+def test_parse_operations_ignores_unknown_earbud_side() -> None:
+    ops = [
+        {
+            "oprnType": "CHECK_CONNECTION",
+            "extra": {
+                "left": {"battery": -1},
+                "right": {"battery": "42"},
+            },
+        }
+    ]
+    assert api.parse_operations(ops).battery == 42
+    assert api.parse_operations([{"oprnType": "CHECK_CONNECTION", "extra": {"left": {"battery": -1}}}]).battery is None
+
+
+def test_parse_operations_reads_battery_from_extra() -> None:
+    report = api.parse_operations([{"oprnType": "CHECK_CONNECTION", "extra": {"battery": "FULL"}}])
+    assert report.battery == 100
+
+
 def test_parse_operations_uses_plain_enc_location_and_skips_encrypted() -> None:
     enc = {"latitude": "10", "longitude": "20", "gpsUtcDt": "20260103000000"}
     report = api.parse_operations(

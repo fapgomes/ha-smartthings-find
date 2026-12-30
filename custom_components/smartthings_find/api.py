@@ -285,6 +285,26 @@ def _location_from(source: dict[str, Any], op_type: str) -> StfLocation | None:
     )
 
 
+def _operation_connected(extra: dict[str, Any], outcome: str) -> bool:
+    """Device-level connection state from one operation's ``extra`` payload.
+
+    Phones, watches and tags report ``extra.isConnected``. Earbuds report a
+    flag per bud under ``extra.left`` and ``extra.right``; they count as
+    connected when at least one bud answered. Devices that omit the flag fall
+    back to whether the operation itself succeeded.
+    """
+    buds = [
+        bud.get("isConnected")
+        for side in ("left", "right")
+        if isinstance((bud := extra.get(side)), dict)
+        and isinstance(bud.get("isConnected"), bool)
+    ]
+    if buds:
+        return any(buds)
+    is_connected = extra.get("isConnected")
+    return is_connected if isinstance(is_connected, bool) else outcome == "success"
+
+
 def _operation_status(op: dict[str, Any], op_type: str) -> StfOperationStatus | None:
     created = parse_stf_date(op.get("oprnCrtDate"))
     status_code = str(op.get("oprnStsCd") or "")
@@ -300,10 +320,7 @@ def _operation_status(op: dict[str, Any], op_type: str) -> StfOperationStatus | 
     )
     if op_type in CONNECTION_OPERATIONS and status.outcome != "pending":
         extra = op.get("extra") if isinstance(op.get("extra"), dict) else {}
-        is_connected = extra.get("isConnected")
-        status.connected = (
-            is_connected if isinstance(is_connected, bool) else status.outcome == "success"
-        )
+        status.connected = _operation_connected(extra, status.outcome)
     return status
 
 
@@ -322,6 +339,29 @@ def _lock_status(
         remote_locked=bool(remote),
         checked_at=status.done or status.created,
     )
+
+
+def _operation_battery(op: dict[str, Any]) -> int | None:
+    """Battery percentage from one operation, including earbuds' left/right.
+
+    Phones, watches and tags report ``battery`` at the top level or in
+    ``extra``. Earbuds report separate ``extra.left.battery`` and
+    ``extra.right.battery`` values; the lower of the two is the level shown
+    by the single battery sensor.
+    """
+    extra = op.get("extra") if isinstance(op.get("extra"), dict) else {}
+    levels = [
+        level
+        for source in (op, extra)
+        if (level := parse_battery(source.get("battery"))) is not None
+    ]
+    for side in ("left", "right"):
+        bud = extra.get(side)
+        if isinstance(bud, dict):
+            level = parse_battery(bud.get("battery"))
+            if level is not None:
+                levels.append(level)
+    return min(levels) if levels else None
 
 
 def parse_operations(operations: Any) -> StfDeviceReport:
@@ -343,8 +383,8 @@ def parse_operations(operations: Any) -> StfDeviceReport:
         ):
             report.completed[op_type] = created
 
-        if report.battery is None and "battery" in op:
-            report.battery = parse_battery(op.get("battery"))
+        if report.battery is None:
+            report.battery = _operation_battery(op)
 
         status = _operation_status(op, op_type)
         lock = _lock_status(op, status)
