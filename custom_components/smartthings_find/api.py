@@ -285,6 +285,26 @@ def _location_from(source: dict[str, Any], op_type: str) -> StfLocation | None:
     )
 
 
+def _operation_connected(extra: dict[str, Any], outcome: str) -> bool:
+    """Device-level connection state from one operation's ``extra`` payload.
+
+    Phones, watches and tags report ``extra.isConnected``. Earbuds report a
+    flag per bud under ``extra.left`` and ``extra.right``; they count as
+    connected when at least one bud answered. Devices that omit the flag fall
+    back to whether the operation itself succeeded.
+    """
+    buds = [
+        bud.get("isConnected")
+        for side in ("left", "right")
+        if isinstance((bud := extra.get(side)), dict)
+        and isinstance(bud.get("isConnected"), bool)
+    ]
+    if buds:
+        return any(buds)
+    is_connected = extra.get("isConnected")
+    return is_connected if isinstance(is_connected, bool) else outcome == "success"
+
+
 def _operation_status(op: dict[str, Any], op_type: str) -> StfOperationStatus | None:
     created = parse_stf_date(op.get("oprnCrtDate"))
     status_code = str(op.get("oprnStsCd") or "")
@@ -300,10 +320,7 @@ def _operation_status(op: dict[str, Any], op_type: str) -> StfOperationStatus | 
     )
     if op_type in CONNECTION_OPERATIONS and status.outcome != "pending":
         extra = op.get("extra") if isinstance(op.get("extra"), dict) else {}
-        is_connected = extra.get("isConnected")
-        status.connected = (
-            is_connected if isinstance(is_connected, bool) else status.outcome == "success"
-        )
+        status.connected = _operation_connected(extra, status.outcome)
     return status
 
 
