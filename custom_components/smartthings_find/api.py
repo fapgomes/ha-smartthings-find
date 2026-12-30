@@ -324,6 +324,29 @@ def _lock_status(
     )
 
 
+def _operation_battery(op: dict[str, Any]) -> int | None:
+    """Battery percentage from one operation, including earbuds' left/right.
+
+    Phones, watches and tags report ``battery`` at the top level or in
+    ``extra``. Earbuds report separate ``extra.left.battery`` and
+    ``extra.right.battery`` values; the lower of the two is the level shown
+    by the single battery sensor.
+    """
+    extra = op.get("extra") if isinstance(op.get("extra"), dict) else {}
+    levels = [
+        level
+        for source in (op, extra)
+        if (level := parse_battery(source.get("battery"))) is not None
+    ]
+    for side in ("left", "right"):
+        bud = extra.get(side)
+        if isinstance(bud, dict):
+            level = parse_battery(bud.get("battery"))
+            if level is not None:
+                levels.append(level)
+    return min(levels) if levels else None
+
+
 def parse_operations(operations: Any) -> StfDeviceReport:
     """Extract battery and the newest position from a list of operations."""
     report = StfDeviceReport()
@@ -343,8 +366,8 @@ def parse_operations(operations: Any) -> StfDeviceReport:
         ):
             report.completed[op_type] = created
 
-        if report.battery is None and "battery" in op:
-            report.battery = parse_battery(op.get("battery"))
+        if report.battery is None:
+            report.battery = _operation_battery(op)
 
         status = _operation_status(op, op_type)
         lock = _lock_status(op, status)

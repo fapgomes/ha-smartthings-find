@@ -140,6 +140,45 @@ def test_parse_operations_picks_newest_location_and_battery() -> None:
     assert report.operations == ["CHECK_CONNECTION", "LOCATION", "LASTLOC", "OFFLINE_LOC"]
 
 
+def test_parse_operations_reads_earbud_battery_levels() -> None:
+    ops = [
+        {
+            "oprnType": "CHECK_CONNECTION",
+            "oprnCrtDate": "20261230151809",
+            "oprnDoneDate": "20261230151810",
+            "oprnStsCd": "2800",
+            "oprnResultCode": "1200",
+            "extra": {
+                "left": {"battery": "81", "status": "0", "isConnected": False},
+                "right": {"battery": "13", "status": "0", "isConnected": False},
+            },
+        }
+    ]
+    report = api.parse_operations(ops)
+    assert report.battery == 13
+    assert report.connection is not None
+    assert report.connection.outcome == "success"
+
+
+def test_parse_operations_ignores_unknown_earbud_side() -> None:
+    ops = [
+        {
+            "oprnType": "CHECK_CONNECTION",
+            "extra": {
+                "left": {"battery": -1},
+                "right": {"battery": "42"},
+            },
+        }
+    ]
+    assert api.parse_operations(ops).battery == 42
+    assert api.parse_operations([{"oprnType": "CHECK_CONNECTION", "extra": {"left": {"battery": -1}}}]).battery is None
+
+
+def test_parse_operations_reads_battery_from_extra() -> None:
+    report = api.parse_operations([{"oprnType": "CHECK_CONNECTION", "extra": {"battery": "FULL"}}])
+    assert report.battery == 100
+
+
 def test_parse_operations_uses_plain_enc_location_and_skips_encrypted() -> None:
     enc = {"latitude": "10", "longitude": "20", "gpsUtcDt": "20260103000000"}
     report = api.parse_operations(
